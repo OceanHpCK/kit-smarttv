@@ -1,7 +1,10 @@
 target/
+dist/
 node_modules/
-src-tauri/gen/schemas/
+src-tauri/gen/
 .DS_Store
-# Dữ liệu chạy: có mã PIN và khóa tivi
+# Dữ liệu chạy: có mã PIN, khóa tivi và token Telegram
 hub.json
 tivi.json
+guard.json
+kidtv.json

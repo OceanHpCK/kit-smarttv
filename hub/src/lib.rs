@@ -2,6 +2,8 @@
 //! Mọi lệnh đi qua `POST /api/<lệnh>`, cùng tên và tham số với lệnh của app Tauri.
 
 pub mod guard;
+pub mod kidtv;
+pub mod telegram;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -34,6 +36,8 @@ struct Config {
 pub struct Hub {
     remote: Remote,
     guard: guard::GuardStore,
+    kidtv: kidtv::KidTvStore,
+    http: reqwest::Client,
     public_url: Mutex<String>,
     path: PathBuf,
     config: Mutex<Config>,
@@ -89,10 +93,14 @@ impl Hub {
             Err(e) => return Err(format!("Không đọc được {}: {e}", path.display())),
         };
         let guard = guard::GuardStore::open(dir)?;
+        let kidtv = kidtv::KidTvStore::open(dir)?;
+        let http = telegram::client();
         let public_url = std::env::var("REMOTE_TIVI_PUBLIC_URL").unwrap_or_default().trim_end_matches('/').to_owned();
         Ok(Hub {
             remote,
             guard,
+            kidtv,
+            http,
             public_url: Mutex::new(public_url),
             path,
             config: Mutex::new(config),
@@ -106,6 +114,15 @@ impl Hub {
 
     pub fn public_url(&self) -> String {
         lock(&self.public_url).clone()
+    }
+
+    /// Gọi lệnh trực tiếp từ app Tauri (Android .apk / Windows .exe / Linux) mà không cần qua HTTP.
+    pub async fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
+        let parsed: Args = serde_json::from_value(args).map_err(|e| format!("Tham số không hợp lệ: {e}"))?;
+        match self.run(command, &parsed).await {
+            Some(res) => res,
+            None => Err("Không có lệnh này.".into()),
+        }
     }
 
     pub fn pin(&self) -> String {
@@ -126,11 +143,11 @@ impl Hub {
         self.edit(|c| *c = Config { pin: new_pin(), sessions: Vec::new() })
     }
 
-    /// Đặt mã PIN 6 số theo ý muốn và đăng xuất mọi điện thoại.
+    /// Đặt mã PIN 6–20 chữ số theo ý muốn và đăng xuất mọi điện thoại.
     pub fn set_pin(&self, pin: &str) -> Result<(), String> {
         let pin = pin.trim();
-        if pin.len() != 6 || !pin.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("Mã PIN mới phải gồm đúng 6 chữ số.".into());
+        if !(6..=20).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Mã PIN mới phải gồm từ 6 đến 20 chữ số.".into());
         }
         self.edit(|c| *c = Config { pin: pin.to_owned(), sessions: Vec::new() })
     }
@@ -153,10 +170,10 @@ impl Hub {
         let next = new_pin_raw.trim();
         let chosen = if next.is_empty() {
             new_pin()
-        } else if next.len() == 6 && next.bytes().all(|b| b.is_ascii_digit()) {
+        } else if (6..=20).contains(&next.len()) && next.bytes().all(|b| b.is_ascii_digit()) {
             next.to_owned()
         } else {
-            return Err("Mã PIN mới phải gồm đúng 6 chữ số.".into());
+            return Err("Mã PIN mới phải gồm từ 6 đến 20 chữ số.".into());
         };
         let keep = digest(current_token);
         self.edit(|c| {
@@ -206,21 +223,35 @@ impl Hub {
     }
 
     async fn enforce(&self, action: guard::EnforceAction) {
+        if let Some((tok, chat, msg)) = action.telegram {
+            let http = self.http.clone();
+            tokio::spawn(async move {
+                let _ = telegram::send(&http, &tok, &chat, &msg).await;
+            });
+        }
         if action.notify {
             let _ = self.remote.notify(&action.tv_id, &action.message).await;
         }
-        match action.mode {
-            guard::EnforceMode::TvScreen => {
+        match action.kind {
+            guard::EnforceKind::ToastOnly => {}
+            guard::EnforceKind::KidTv => {
+                let base = self.public_url();
+                if !base.is_empty() {
+                    let url = format!("{base}/kidtv/{}", action.tv_id);
+                    let _ = self.remote.open_url(&action.tv_id, &url).await;
+                }
+            }
+            guard::EnforceKind::TvScreen => {
                 let base = self.public_url();
                 if !base.is_empty() {
                     let url = format!("{base}/tv/{}", action.tv_id);
                     let _ = self.remote.open_url(&action.tv_id, &url).await;
                 }
             }
-            guard::EnforceMode::PowerOff => {
+            guard::EnforceKind::PowerOff => {
                 let _ = self.remote.power_off(&action.tv_id).await;
             }
-            guard::EnforceMode::Pause => {
+            guard::EnforceKind::Pause => {
                 let _ = self.remote.key(&action.tv_id, "pause").await;
                 let _ = self.remote.key(&action.tv_id, "mute").await;
             }
@@ -232,7 +263,7 @@ impl Hub {
             Some(r.map(|v| json!(v)))
         }
         let (r, id) = (&self.remote, args.id.as_str());
-        if matches!(command, "key" | "power" | "launch" | "switch_input" | "send_text") {
+        if matches!(command, "key" | "power" | "launch" | "switch_input" | "send_text" | "set_volume") {
             if let Some(msg) = self.guard.is_blocked(id) {
                 return Some(Err(msg));
             }
@@ -241,6 +272,9 @@ impl Hub {
             "list" => out(Ok(r.list().await)),
             "key" => out(r.key(id, &args.key).await),
             "power" => out(r.power(id).await),
+            "set_volume" => out(r.set_volume(id, args.volume.unwrap_or(15)).await),
+            "set_mute" => out(r.set_mute(id, args.muted.unwrap_or(true)).await),
+            "diagnose" => out(r.diagnose(id).await),
             "apps" => out(r.apps(id).await),
             "launch" => out(r.launch(id, &args.app).await),
             "inputs" => out(r.inputs(id).await),
@@ -264,6 +298,18 @@ impl Hub {
                 out(self.guard.set_config(id, cfg))
             }
             "guard_start" => out(self.guard.start(id)),
+            "guard_bonus" => out(self.guard.add_bonus(id, args.mins.unwrap_or(15))),
+            "guard_parent" => {
+                out(self.guard.set_parent_mode(id, args.enable.unwrap_or(true), args.mins.unwrap_or(120)))
+            }
+            "guard_lock_now" => match self.guard.lock_now(id, &args.message, args.mins) {
+                Ok((view, action)) => {
+                    self.enforce(action).await;
+                    out(Ok(view))
+                }
+                Err(e) => Some(Err(e)),
+            },
+            "guard_report" => out(Ok(self.guard.report(id))),
             "guard_quiz_now" => match self.guard.trigger_quiz_now(id) {
                 Ok((view, action)) => {
                     self.enforce(action).await;
@@ -291,6 +337,25 @@ impl Hub {
                     Err(e) => Some(Err(e)),
                 }
             }
+            "telegram_test" => {
+                let Some((tok, chat)) = self.guard.telegram_creds(id) else {
+                    return Some(Err("Hãy nhập Bot Token + Chat ID rồi bấm Lưu trước khi gửi thử.".into()));
+                };
+                out(telegram::send(&self.http, &tok, &chat, "✅ Kit-SmartTV: kết nối thông báo Telegram thành công!")
+                    .await)
+            }
+            "kidtv_state" => out(Ok(self.kidtv.state())),
+            "kidtv_add" => out(self.kidtv.add_channel(&self.http, &args.channel, &args.name).await),
+            "kidtv_remove" => out(self.kidtv.remove_channel(&args.channel)),
+            "kidtv_clear_history" => out(self.kidtv.clear_history()),
+            "kidtv_open" => {
+                let base = self.public_url();
+                if base.is_empty() {
+                    return Some(Err("Chưa cấu hình địa chỉ máy chủ (--dia-chi).".into()));
+                }
+                let url = format!("{base}/kidtv/{id}");
+                out(r.open_url(id, &url).await.map(|_| url))
+            }
             _ => None,
         }
     }
@@ -309,7 +374,16 @@ struct Args {
     name: String,
     pin: String,
     new_pin: String,
+    message: String,
+    channel: String,
+    video_id: String,
+    title: String,
+    channel_name: String,
     choice: Option<usize>,
+    mins: Option<u32>,
+    enable: Option<bool>,
+    volume: Option<u8>,
+    muted: Option<bool>,
     config: Option<guard::GuardConfig>,
 }
 
@@ -394,6 +468,24 @@ async fn tv_action(
             let _ = hub.remote.power_off(&id).await;
             Json(Value::Null).into_response()
         }
+        "request_extra" => match hub.guard.request_extra_time(&id) {
+            Ok(view) => {
+                if let Some((tok, chat)) = hub.guard.telegram_creds(&id) {
+                    let http = hub.http.clone();
+                    tokio::spawn(async move {
+                        let _ = telegram::send(
+                            &http,
+                            &tok,
+                            &chat,
+                            "🙋 Bé vừa bấm 'Con xin xem thêm' trên TV và đang giải bài tập!",
+                        )
+                        .await;
+                    });
+                }
+                Json(view).into_response()
+            }
+            Err(why) => fail(StatusCode::BAD_REQUEST, &why),
+        },
         "unlock" => match hub.login(&args.pin, from.ip()) {
             Ok(_) => match hub.guard.stop(&id) {
                 Ok(view) => {
@@ -413,11 +505,25 @@ async fn tv_action(
     }
 }
 
+async fn kidtv_videos(State(hub): State<Arc<Hub>>, UrlPath(_id): UrlPath<String>, Json(args): Json<Args>) -> Response {
+    let filter = (!args.channel.is_empty()).then_some(args.channel.as_str());
+    let channels = hub.kidtv.state().channels;
+    let videos = hub.kidtv.videos(&hub.http, filter).await;
+    Json(json!({"channels": channels, "videos": videos})).into_response()
+}
+
+async fn kidtv_watched(State(hub): State<Arc<Hub>>, UrlPath(_id): UrlPath<String>, Json(args): Json<Args>) -> Response {
+    match hub.kidtv.record_watch(&args.video_id, &args.title, &args.channel_name) {
+        Ok(()) => Json(Value::Null).into_response(),
+        Err(why) => (StatusCode::BAD_REQUEST, Json(json!({"error": why}))).into_response(),
+    }
+}
+
 pub fn router(hub: Arc<Hub>) -> Router {
     fn file(kind: &'static str, body: &'static [u8]) -> axum::routing::MethodRouter<Arc<Hub>> {
         get(move || async move { ([(header::CONTENT_TYPE, kind)], body) })
     }
-    const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+    const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com https://i1.ytimg.com https://i2.ytimg.com https://i3.ytimg.com https://i4.ytimg.com; frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; frame-ancestors 'none'";
     Router::new()
         .route("/", file("text/html; charset=utf-8", include_bytes!("../../ui/index.html")))
         .route("/app.js", file("text/javascript; charset=utf-8", include_bytes!("../../ui/app.js")))
@@ -426,8 +532,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/tv/{id}", file("text/html; charset=utf-8", include_bytes!("../../ui/tv.html")))
         .route("/tv-api/{id}/state", get(tv_state))
         .route("/tv-api/{id}/{action}", post(tv_action))
+        .route("/kidtv/{id}", file("text/html; charset=utf-8", include_bytes!("../../ui/kidtv.html")))
+        .route("/kidtv-api/{id}/videos", post(kidtv_videos))
+        .route("/kidtv-api/{id}/watched", post(kidtv_watched))
         .route("/api/{command}", post(api))
-        .layer(DefaultBodyLimit::max(4096))
+        .layer(DefaultBodyLimit::max(8192))
         .layer(axum::middleware::map_response(|mut res: Response| async {
             let add: [(HeaderName, &str); 3] = [
                 (header::CACHE_CONTROL, "no-store"),
@@ -451,6 +560,24 @@ pub async fn serve(listener: tokio::net::TcpListener, hub: Arc<Hub>) -> std::io:
             for action in ticker.guard.tick() {
                 let h = ticker.clone();
                 tokio::spawn(async move { h.enforce(action).await });
+            }
+        }
+    });
+    // Vòng giám sát TV thực tế mỗi 3 giây: tự đếm giờ hàng ngày, nhắc 10p/2p, kéo về màn đỏ/KidTiVi nhanh
+    let observer = hub.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3));
+        loop {
+            interval.tick().await;
+            let tvs = observer.remote.list().await;
+            for tv in tvs {
+                let power_on = tv.online && tv.power.as_deref() != Some("standby");
+                if let Some(action) =
+                    observer.guard.observe_tv(&tv.id, &tv.name, tv.online, power_on, tv.foreground_app.as_deref(), 3)
+                {
+                    let h = observer.clone();
+                    tokio::spawn(async move { h.enforce(action).await });
+                }
             }
         }
     });

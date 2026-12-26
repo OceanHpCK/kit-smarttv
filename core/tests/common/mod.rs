@@ -294,6 +294,29 @@ async fn lg_session(io: impl AsyncRead + AsyncWrite + Unpin, fake: Arc<Fake>, se
                 fake.add(format!("lg chữ {}", payload["text"].as_str().unwrap()));
                 send("response", json!({"returnValue": true})).await;
             }
+            (_, "ssap://system.notifications/createToast") => {
+                fake.add(format!("lg toast {}", payload["message"].as_str().unwrap_or("")));
+                send("response", json!({"returnValue": true})).await;
+            }
+            (_, "ssap://system.launcher/open") => {
+                fake.add(format!("lg open {}", payload["target"].as_str().unwrap_or("")));
+                send("response", json!({"returnValue": true})).await;
+            }
+            (_, "ssap://com.webos.applicationManager/getForegroundAppInfo") => {
+                send("response", json!({"appId": "youtube.leanback.v4", "returnValue": true})).await;
+            }
+            (_, "ssap://audio/getVolume") => {
+                send("response", json!({"volumeStatus": {"volume": 24, "muteStatus": false}, "returnValue": true}))
+                    .await;
+            }
+            (_, "ssap://audio/setVolume") => {
+                fake.add(format!("lg vol {}", payload["volume"].as_u64().unwrap_or(0)));
+                send("response", json!({"returnValue": true})).await;
+            }
+            (_, "ssap://audio/setMute") => {
+                fake.add(format!("lg mute {}", payload["mute"].as_bool().unwrap_or(false)));
+                send("response", json!({"returnValue": true})).await;
+            }
             (_, "ssap://system/turnOff") => {
                 fake.add("lg tắt".into());
                 *fake.lg_power.lock().unwrap() = "Active Standby".into();

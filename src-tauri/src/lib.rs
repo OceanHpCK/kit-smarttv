@@ -1,113 +1,45 @@
-//! Cầu nối giữa giao diện (`ui/`) và lõi `tivi-core`. Mỗi lệnh ứng với một `call(...)` trong app.js.
+//! Ứng dụng gốc (Android .apk / Windows .exe / Linux / macOS) viết 100% bằng Rust + Tauri v2.
+//! Nhúng trực tiếp bộ trung tâm `remote-tivi-hub` chạy ngầm cổng 8770 để TV mở màn hình khóa `/tv/<id>`
+//! và Kênh sạch `/kidtv/<id>`, đồng thời phục vụ web cho các điện thoại khác trong LAN.
 
+use std::sync::Arc;
+
+use remote_tivi_hub::{serve, Hub};
+use serde_json::Value;
 use tauri::{Manager, State};
-use tivi_core::{App, Found, Remote, Result, View};
+use tivi_core::{Remote, Result};
+
+const HUB_PORT: u16 = 8770;
 
 #[tauri::command]
-async fn list(remote: State<'_, Remote>) -> Result<Vec<View>> {
-    Ok(remote.list().await)
-}
-
-#[tauri::command]
-async fn key(remote: State<'_, Remote>, id: String, key: String) -> Result<()> {
-    remote.key(&id, &key).await
-}
-
-#[tauri::command]
-async fn power(remote: State<'_, Remote>, id: String) -> Result<&'static str> {
-    remote.power(&id).await
-}
-
-#[tauri::command]
-async fn apps(remote: State<'_, Remote>, id: String) -> Result<Vec<App>> {
-    remote.apps(&id).await
-}
-
-#[tauri::command]
-async fn launch(remote: State<'_, Remote>, id: String, app: String) -> Result<()> {
-    remote.launch(&id, &app).await
-}
-
-#[tauri::command]
-async fn inputs(remote: State<'_, Remote>, id: String) -> Result<Vec<App>> {
-    remote.inputs(&id).await
-}
-
-#[tauri::command]
-async fn switch_input(remote: State<'_, Remote>, id: String, input: String) -> Result<()> {
-    remote.switch_input(&id, &input).await
-}
-
-#[tauri::command]
-async fn send_text(remote: State<'_, Remote>, id: String, text: String) -> Result<()> {
-    remote.send_text(&id, &text).await
-}
-
-#[tauri::command]
-async fn add_app(remote: State<'_, Remote>, id: String, app: String, name: String) -> Result<()> {
-    remote.add_app(&id, &app, &name)
-}
-
-#[tauri::command]
-async fn remove_app(remote: State<'_, Remote>, id: String, app: String) -> Result<()> {
-    remote.remove_app(&id, &app)
-}
-
-#[tauri::command]
-async fn scan(remote: State<'_, Remote>) -> Result<Found> {
-    remote.scan().await
-}
-
-#[tauri::command]
-async fn add_ip(remote: State<'_, Remote>, ip: String) -> Result<Found> {
-    remote.add_ip(&ip).await
-}
-
-#[tauri::command]
-async fn rename(remote: State<'_, Remote>, id: String, name: String) -> Result<()> {
-    remote.rename(&id, &name)
-}
-
-#[tauri::command]
-async fn remove(remote: State<'_, Remote>, id: String) -> Result<()> {
-    remote.remove(&id)
-}
-
-#[tauri::command]
-async fn reset(remote: State<'_, Remote>) -> Result<()> {
-    remote.reset();
-    Ok(())
+async fn hub_call(hub: State<'_, Arc<Hub>>, command: String, args: Value) -> Result<Value> {
+    hub.invoke(&command, args).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // REMOTE_TIVI_FILE: chạy thử với tivi giả lập, không đụng danh sách thật
-            let path = match std::env::var_os("REMOTE_TIVI_FILE") {
+            let dir = match std::env::var_os("REMOTE_TIVI_DIR") {
                 Some(p) if cfg!(debug_assertions) => p.into(),
-                _ => app.path().app_data_dir()?.join("tivi.json"),
+                _ => app.path().app_data_dir()?,
             };
-            app.manage(Remote::open(path)?);
+            std::fs::create_dir_all(&dir)?;
+            let remote = Remote::open(dir.join("tivi.json")).map_err(std::io::Error::other)?;
+            let hub = Arc::new(Hub::open(&dir, remote).map_err(std::io::Error::other)?);
+            let bg = hub.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(ip) = tivi_core::local_ip().await {
+                    bg.set_public_url(format!("http://{ip}:{HUB_PORT}"));
+                }
+                if let Ok(listener) = tokio::net::TcpListener::bind(("0.0.0.0", HUB_PORT)).await {
+                    let _ = serve(listener, bg).await;
+                }
+            });
+            app.manage(hub);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            list,
-            key,
-            power,
-            apps,
-            launch,
-            inputs,
-            switch_input,
-            send_text,
-            add_app,
-            remove_app,
-            scan,
-            add_ip,
-            rename,
-            remove,
-            reset
-        ])
+        .invoke_handler(tauri::generate_handler![hub_call])
         .run(tauri::generate_context!())
         .expect("không khởi động được app");
 }

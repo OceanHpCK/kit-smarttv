@@ -21,40 +21,44 @@
   .badge { display: inline-block; padding: 8px 22px; border-radius: 999px;
            background: rgb(255 255 255 / .16); font-size: clamp(18px, 2.6vh, 28px);
            font-weight: 700; letter-spacing: .04em; margin-bottom: 2vh; }
-  h1 { font-size: clamp(36px, 6.2vh, 74px); font-weight: 800; line-height: 1.2; margin-bottom: 1.8vh; }
-  .sub { font-size: clamp(20px, 3.2vh, 36px); color: rgb(255 255 255 / .88); margin-bottom: 3vh; line-height: 1.4; }
-  .clock { font-size: clamp(52px, 10vh, 120px); font-weight: 900; font-variant-numeric: tabular-nums;
-           letter-spacing: .04em; margin: 1.5vh 0 3.5vh; text-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+  h1 { font-size: clamp(36px, 6.2vh, 74px); font-weight: 800; line-height: 1.2; margin-bottom: 1.6vh; }
+  .sub { font-size: clamp(20px, 3vh, 34px); color: rgb(255 255 255 / .9); margin-bottom: 2.2vh; line-height: 1.4; }
+  .hint { font-size: clamp(16px, 2.3vh, 24px); color: rgb(255 255 255 / .8); margin: 1.4vh 0 2vh; }
+  .clock { font-size: clamp(48px, 9.5vh, 112px); font-weight: 900; font-variant-numeric: tabular-nums;
+           letter-spacing: .04em; margin: 1vh 0 2.5vh; text-shadow: 0 6px 24px rgb(0 0 0 / .35); }
 
-  .btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-bottom: 2.5vh; }
+  .btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-bottom: 1.6vh; }
   .grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 420px));
           justify-content: center; gap: 20px; margin: 2.5vh auto; }
   button { border: 0; border-radius: 18px; padding: 18px 36px; min-width: 210px;
-           font: inherit; font-size: clamp(20px, 3vh, 34px); font-weight: 700;
+           font: inherit; font-size: clamp(20px, 3vh, 32px); font-weight: 700;
            background: #1e294b; color: #fff; cursor: pointer;
            transition: transform .12s, background .12s, color .12s, box-shadow .12s; }
   button:focus, button:hover { outline: none; background: #fff; color: #1e294b;
                                transform: scale(1.06); box-shadow: 0 12px 32px rgb(0 0 0 / .4); }
-  .smallbtn { min-width: 150px; padding: 14px 28px; font-size: clamp(17px, 2.4vh, 26px); opacity: .9; }
+  .smallbtn { min-width: 150px; padding: 14px 28px; font-size: clamp(17px, 2.4vh, 25px); opacity: .92; }
 
-  .pinbox { margin-top: 2vh; }
-  .pindots { font-size: clamp(32px, 5vh, 54px); letter-spacing: .35em; font-weight: 800;
+  .pindots { font-size: clamp(30px, 4.8vh, 52px); letter-spacing: .28em; font-weight: 800;
              min-height: 1.3em; margin-bottom: 2vh; }
-  .keypad { display: grid; grid-template-columns: repeat(3, 110px); justify-content: center; gap: 14px; }
-  .keypad button { min-width: 0; padding: 16px 0; font-size: 28px; }
-  .msgbar { margin-top: 2vh; font-size: clamp(18px, 2.6vh, 28px); font-weight: 700; color: #fde047; min-height: 1.4em; }
+  .keypad { display: grid; grid-template-columns: repeat(3, 120px); justify-content: center; gap: 12px; }
+  .keypad button { min-width: 0; padding: 14px 0; font-size: 26px; }
+  .msgbar { margin-top: 1.8vh; font-size: clamp(18px, 2.5vh, 26px); font-weight: 700; color: #fde047; min-height: 1.4em; }
 </style>
 </head>
 <body>
 <main class="wrap">
   <section id="s_lock" hidden>
     <div class="emoji">😴</div>
-    <h1 id="l_title">Hết giờ xem rồi!</h1>
+    <h1 id="l_title">Hết giờ xem hôm nay rồi!</h1>
     <div id="l_sub" class="sub"></div>
-    <div id="l_clock" class="clock">00:00</div>
+    <div id="l_clock" class="clock" hidden>00:00</div>
     <div class="btns">
-      <button id="b_off" data-nav="lock">Con nghỉ, tắt tivi</button>
-      <button id="b_parent1" data-nav="lock">Bố mẹ</button>
+      <button id="b_off">Con nghỉ, tắt tivi</button>
+      <button id="b_extra" hidden>Con xin xem thêm</button>
+    </div>
+    <div id="l_extra_note" class="hint" hidden></div>
+    <div class="btns">
+      <button id="b_parent1" class="smallbtn">Bố mẹ</button>
     </div>
   </section>
 
@@ -64,14 +68,14 @@
     <h1 id="q_prompt"></h1>
     <div id="q_opts" class="grid"></div>
     <div class="btns">
-      <button id="b_parent2" class="smallbtn" data-nav="quiz">Bố mẹ</button>
+      <button id="b_parent2" class="smallbtn">Bố mẹ</button>
     </div>
   </section>
 
   <section id="s_ok" hidden>
     <div class="emoji">🎉</div>
-    <h1>Chính xác!</h1>
-    <div class="sub">Giỏi lắm! Đang quay lại xem tiếp...</div>
+    <h1 id="ok_title">Chính xác!</h1>
+    <div id="ok_sub" class="sub">Giỏi lắm! Đang quay lại xem tiếp...</div>
   </section>
 
   <section id="s_pin" hidden>
@@ -107,7 +111,7 @@ function showScreen(name, cls) {
   document.body.className = cls || '';
   if (name !== lastScreen) {
     lastScreen = name;
-    const first = $(name).querySelector('button');
+    const first = $(name).querySelector('button:not([hidden])');
     if (first) first.focus();
   }
 }
@@ -124,20 +128,31 @@ async function api(path, body) {
 function render() {
   if (Date.now() < okUntil) return showScreen('s_ok', 'ok');
   if (pinMode) {
-    $('p_dots').textContent = '●'.repeat(pinVal.length) + '_'.repeat(Math.max(0, 6 - pinVal.length));
+    $('p_dots').textContent = pinVal.length ? '●'.repeat(pinVal.length) : '______';
     return showScreen('s_pin', 'idle');
   }
   if (!view) return;
-  const { config: c, state: st } = view;
+  const { config: c, state: st, daily: d } = view;
   if (st.phase === 'locked') {
     lastQuizKey = '';
-    $('l_title').textContent = st.message || c.message || 'Hết giờ xem rồi!';
-    $('l_sub').textContent = st.resume_quiz ? `${st.reason} · Hết giờ phạt sẽ làm câu hỏi mới.` : st.reason;
-    $('l_clock').textContent = fmt(st.remaining_secs);
+    $('l_title').textContent = st.message || c.message || 'Hết giờ xem hôm nay rồi!';
+    $('l_sub').textContent = st.resume_quiz
+      ? `${st.reason} · Hết giờ phạt sẽ làm câu hỏi mới.`
+      : `${st.reason}${d?.used_mins ? ` · Đã xem ${d.used_mins} phút hôm nay.` : ''}`;
+    $('l_clock').hidden = Boolean(st.indefinite);
+    if (!st.indefinite) $('l_clock').textContent = fmt(st.remaining_secs);
+    const canExtra = !st.resume_quiz && (d?.extra_requests_left || 0) > 0 && !d?.schedule_blocked;
+    $('b_extra').hidden = !canExtra;
+    $('l_extra_note').hidden = !canExtra;
+    if (canExtra) {
+      $('l_extra_note').textContent = `Hôm nay con còn ${d.extra_requests_left} lượt xin (giải đúng 1 bài tập +${c.extra_request_bonus_mins} phút)`;
+    }
     showScreen('s_lock', '');
   } else if (st.phase === 'quiz_pending') {
     const q = st.question;
-    $('q_badge').textContent = `Bài tập ${SUBJ[q.subject] || ''} · Lớp ${q.grade}`;
+    $('q_badge').textContent = st.extra_reward
+      ? `Xin thêm +${c.extra_request_bonus_mins}p · ${SUBJ[q.subject] || ''} Lớp ${q.grade}`
+      : `Bài tập ${SUBJ[q.subject] || ''} · Lớp ${q.grade}`;
     $('q_prompt').textContent = q.prompt;
     const key = `${q.subject}|${q.grade}|${q.prompt}|${q.options.join('|')}`;
     if (key !== lastQuizKey) {
@@ -160,7 +175,9 @@ function render() {
   } else {
     lastQuizKey = '';
     $('i_title').textContent = 'Tivi đã sẵn sàng';
-    $('i_sub').textContent = 'Bấm nút Quay lại (Back) hoặc Home trên remote để xem tiếp.';
+    $('i_sub').textContent = d?.remaining_mins != null && c.auto_daily
+      ? `Còn lại ${d.remaining_mins} phút hôm nay · Bấm Back hoặc Home trên remote để xem tiếp.`
+      : 'Bấm nút Quay lại (Back) hoặc Home trên remote để xem tiếp.';
     showScreen('s_idle', 'idle');
   }
 }
@@ -169,41 +186,54 @@ async function submitAnswer(choice) {
   try {
     const res = await api('answer', { choice });
     view = res.view;
-    if (res.correct) { okUntil = Date.now() + 2200; }
+    if (res.correct) {
+      $('ok_title').textContent = res.bonus_granted ? `Chính xác! Thưởng +${res.bonus_granted} phút!` : 'Chính xác!';
+      $('ok_sub').textContent = 'Giỏi lắm! Đang quay lại xem tiếp...';
+      okUntil = Date.now() + 2200;
+    }
     render();
   } catch {}
 }
 
 $('b_off').onclick = async () => { try { await api('power_off', {}); } catch {} };
+$('b_extra').onclick = async () => {
+  try { view = await api('request_extra', {}); render(); } catch {}
+};
 const openPin = () => { pinMode = true; pinVal = ''; $('p_err').textContent = ''; render(); };
 $('b_parent1').onclick = openPin;
 $('b_parent2').onclick = openPin;
 
-const padKeys = ['1','2','3','4','5','6','7','8','9','Xóa','0','Hủy'];
+async function submitPin() {
+  if (pinVal.length < 6) { $('p_err').textContent = 'Mã PIN cần ít nhất 6 chữ số.'; return; }
+  try {
+    view = await api('unlock', { pin: pinVal });
+    pinMode = false; pinVal = '';
+    $('ok_title').textContent = 'Đã mở khóa!';
+    $('ok_sub').textContent = 'Đang quay lại TV...';
+    okUntil = Date.now() + 1600;
+    render();
+  } catch (e) {
+    $('p_err').textContent = String(e);
+    pinVal = ''; render();
+  }
+}
+
+const padKeys = ['1','2','3','4','5','6','7','8','9','Xóa','0','OK ✓','Hủy'];
 $('p_pad').replaceChildren(...padKeys.map(k => {
   const b = document.createElement('button');
   b.textContent = k;
-  b.onclick = async () => {
+  if (k === 'Hủy') b.style.gridColumn = 'span 3';
+  b.onclick = () => {
     $('p_err').textContent = '';
     if (k === 'Hủy') { pinMode = false; pinVal = ''; return render(); }
     if (k === 'Xóa') { pinVal = pinVal.slice(0, -1); return render(); }
-    if (pinVal.length < 6) pinVal += k;
+    if (k === 'OK ✓') return submitPin();
+    if (pinVal.length < 20) pinVal += k;
     render();
-    if (pinVal.length === 6) {
-      try {
-        view = await api('unlock', { pin: pinVal });
-        pinMode = false; pinVal = ''; okUntil = Date.now() + 1800;
-        render();
-      } catch (e) {
-        $('p_err').textContent = String(e);
-        pinVal = ''; render();
-      }
-    }
   };
   return b;
 }));
 
-// Điều hướng bằng remote TV (mũi tên Lên/Xuống/Trái/Phải + OK)
 document.addEventListener('keydown', e => {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
   const active = document.querySelector('section:not([hidden])');
@@ -213,7 +243,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   const i = btns.indexOf(document.activeElement);
   if (i < 0) { btns[0].focus(); return; }
-  const cols = active.id === 's_pin' ? 3 : active.id === 's_quiz' ? 2 : btns.length;
+  const cols = active.id === 's_pin' ? 3 : active.id === 's_quiz' ? 2 : 2;
   let next = i;
   if (e.key === 'ArrowRight') next = (i + 1) % btns.length;
   else if (e.key === 'ArrowLeft') next = (i - 1 + btns.length) % btns.length;
@@ -228,7 +258,7 @@ async function poll() {
 setInterval(() => {
   if (!view || pinMode || Date.now() < okUntil) return;
   const st = view.state;
-  if ((st.phase === 'locked' || st.phase === 'watching') && st.remaining_secs > 0) {
+  if ((st.phase === 'locked' && !st.indefinite || st.phase === 'watching') && st.remaining_secs > 0) {
     st.remaining_secs--;
     if (st.phase === 'watching' && st.next_quiz_secs > 0) st.next_quiz_secs--;
     render();

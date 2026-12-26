@@ -59,6 +59,13 @@ async fn phone_controls_lg_through_hub() {
     assert_eq!(phone.call("reset", json!({})).await.0, 200);
     assert_eq!(phone.call("add_app", json!({"id": id, "app": "demo.app", "name": "Demo"})).await.0, 200);
     assert_eq!(phone.call("remove_app", json!({"id": id, "app": "demo.app"})).await.0, 200);
+    assert_eq!(phone.call("set_volume", json!({"id": id, "volume": 30})).await.0, 200);
+    assert_eq!(phone.call("diagnose", json!({"id": id})).await.1["online"], true);
+    assert_eq!(phone.call("guard_bonus", json!({"id": id, "mins": 15})).await.1["daily"]["bonus_mins"], 15);
+    assert_eq!(phone.call("guard_parent", json!({"id": id, "enable": true, "mins": 120})).await.0, 200);
+    assert_eq!(phone.call("guard_parent", json!({"id": id, "enable": false})).await.0, 200);
+    assert_eq!(phone.call("guard_report", json!({"id": id})).await.0, 200);
+    assert_eq!(phone.call("kidtv_state", json!({})).await.0, 200);
     let (code, body) = phone.call("key", json!({"id": id, "key": "xyz"})).await;
     assert_eq!((code, body["error"].as_str()), (400, Some("Tivi này không có phím đó.")));
     assert_eq!(phone.call("khong-co", json!({})).await.0, 404);
@@ -104,6 +111,6 @@ async fn serves_the_page() {
     // Trang web lạ không gửi được lệnh nếu thiếu kiểu JSON, và dữ liệu quá lớn bị từ chối
     let login = format!("{}/api/login", phone.base);
     assert_eq!(phone.http.post(&login).body("{}").send().await.unwrap().status(), 415);
-    let big = json!({"pin": "1".repeat(5000)});
+    let big = json!({"pin": "1".repeat(9000)});
     assert_eq!(phone.http.post(&login).json(&big).send().await.unwrap().status(), 413);
 }

@@ -12,6 +12,8 @@ use crate::Result;
 const MAX_BODY: usize = 4_000_000;
 
 pub fn client() -> Result<reqwest::Client> {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .no_proxy() // tivi luôn ở mạng nội bộ
         .redirect(reqwest::redirect::Policy::none())

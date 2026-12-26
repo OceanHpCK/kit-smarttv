@@ -199,6 +199,34 @@ pub async fn run(conn: &mut Conn, tv: &Tv, op: Op<'_>) -> std::result::Result<Va
             }
             Err(lost) => Err(lost),
         },
+        Op::ForegroundApp => {
+            match request(conn, "com.webos.applicationManager/getForegroundAppInfo", json!({})).await {
+                Ok(body) => Ok(body["appId"].as_str().filter(|s| !s.is_empty()).map_or(Value::Null, |s| json!(s))),
+                Err(Fail::Refused(_)) => Ok(Value::Null),
+                Err(lost) => Err(lost),
+            }
+        }
+        Op::GetVolume => match request(conn, "audio/getVolume", json!({})).await {
+            Ok(body) => Ok(read_volume(&body)),
+            Err(Fail::Refused(_)) => Ok(Value::Null),
+            Err(lost) => Err(lost),
+        },
+        Op::SetVolume(vol) => request(conn, "audio/setVolume", json!({"volume": vol})).await,
+        Op::SetMute(muted) => request(conn, "audio/setMute", json!({"mute": muted})).await,
+    }
+}
+
+fn read_volume(body: &Value) -> Value {
+    let status = body.get("volumeStatus").unwrap_or(body);
+    let vol = status["volume"].as_u64().or_else(|| body["volume"].as_u64());
+    let muted = status["muteStatus"]
+        .as_bool()
+        .or_else(|| status["muted"].as_bool())
+        .or_else(|| body["muted"].as_bool())
+        .unwrap_or(false);
+    match vol {
+        Some(v) => json!({"volume": v.min(100), "muted": muted}),
+        None => Value::Null,
     }
 }
 

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KidTiVi — Kênh sạch cho bé</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #0b1120; color: #f8fafc;
+               font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+  header { display: flex; align-items: center; gap: 16px; padding: 20px 32px; background: #111827;
+           border-bottom: 1px solid #1e293b; }
+  .brand { font-size: 26px; font-weight: 900; color: #60a5fa; letter-spacing: .04em; flex: none; }
+  #chbar { display: flex; gap: 12px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+  #chbar button { flex: none; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit;
+                  font-size: 20px; font-weight: 700; background: #1e293b; color: #cbd5e1; cursor: pointer; }
+  #chbar button.active { background: #2563eb; color: #fff; }
+  button:focus { outline: 4px solid #facc15; outline-offset: 2px; transform: scale(1.04); }
+
+  main { padding: 28px 32px; height: calc(100vh - 86px); overflow-y: auto; }
+  .empty { text-align: center; padding: 18vh 24px; color: #94a3b8; font-size: 26px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px; }
+  .card { border: 0; background: #111827; border-radius: 18px; overflow: hidden; text-align: left;
+          color: #f8fafc; cursor: pointer; transition: transform .12s; padding: 0; }
+  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #1e293b; }
+  .card .meta { padding: 14px 16px; }
+  .card .title { font-size: 19px; font-weight: 700; line-height: 1.35; display: -webkit-box;
+                 -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .ch { font-size: 15px; color: #94a3b8; margin-top: 6px; }
+
+  #player { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+  #player iframe { flex: 1; width: 100%; border: 0; }
+  .pbar { display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #0f172a; }
+  .pbar button { border: 0; border-radius: 12px; padding: 10px 22px; font: inherit; font-size: 20px;
+                 font-weight: 700; background: #2563eb; color: #fff; cursor: pointer; }
+  .pbar span { font-size: 20px; font-weight: 600; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">🎬 KidTiVi</div>
+  <nav id="chbar"></nav>
+</header>
+<main>
+  <div id="empty" class="empty" hidden></div>
+  <div id="grid" class="grid"></div>
+</main>
+<div id="player" hidden>
+  <div class="pbar">
+    <button id="backbtn">← Quay lại chọn video</button>
+    <span id="ptitle"></span>
+  </div>
+  <iframe id="frame" allow="autoplay; fullscreen" allowfullscreen></iframe>
+</div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const tvId = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+let currentChannel = '', channels = [], videos = [];
+
+async function loadVideos(ch) {
+  currentChannel = ch || '';
+  $('empty').hidden = false;
+  $('empty').textContent = 'Đang tải danh sách video sạch...';
+  $('grid').replaceChildren();
+  try {
+    const res = await fetch(`/kidtv-api/${encodeURIComponent(tvId)}/videos`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: currentChannel })
+    });
+    const data = await res.json();
+    channels = data.channels || [];
+    videos = data.videos || [];
+    renderChannels();
+    renderVideos();
+  } catch {
+    $('empty').textContent = 'Không tải được video. Kiểm tra mạng Internet của máy chủ.';
+  }
+}
+
+function renderChannels() {
+  const list = [{ channel_id: '', name: 'Tất cả kênh' }, ...channels];
+  $('chbar').replaceChildren(...list.map(c => {
+    const b = document.createElement('button');
+    b.textContent = c.name;
+    b.classList.toggle('active', c.channel_id === currentChannel);
+    b.onclick = () => loadVideos(c.channel_id);
+    return b;
+  }));
+}
+
+function renderVideos() {
+  if (!channels.length) {
+    $('empty').hidden = false;
+    $('empty').textContent = 'Bố mẹ chưa thêm kênh YouTube nào. Hãy mở tab Báo cáo & KidTiVi trên điện thoại để thêm kênh sạch cho bé.';
+    return;
+  }
+  if (!videos.length) {
+    $('empty').hidden = false;
+    $('empty').textContent = 'Không có video nào (YouTube Shorts đã được tự động lọc bỏ).';
+    return;
+  }
+  $('empty').hidden = true;
+  $('grid').replaceChildren(...videos.map(v => {
+    const b = document.createElement('button');
+    b.className = 'card';
+    const img = document.createElement('img'); img.src = v.thumbnail; img.alt = '';
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const t = document.createElement('div'); t.className = 'title'; t.textContent = v.title;
+    const ch = document.createElement('div'); ch.className = 'ch'; ch.textContent = v.channel_name;
+    meta.append(t, ch);
+    b.append(img, meta);
+    b.onclick = () => playVideo(v);
+    return b;
+  }));
+  const first = $('grid').querySelector('button');
+  if (first) first.focus();
+}
+
+function playVideo(v) {
+  $('ptitle').textContent = `${v.title} — ${v.channel_name}`;
+  $('frame').src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.video_id)}?autoplay=1&rel=0&modestbranding=1`;
+  $('player').hidden = false;
+  $('backbtn').focus();
+  fetch(`/kidtv-api/${encodeURIComponent(tvId)}/watched`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ video_id: v.video_id, title: v.title, channel_name: v.channel_name })
+  }).catch(() => {});
+}
+
+function closePlayer() {
+  $('frame').src = 'about:blank';
+  $('player').hidden = true;
+  const first = $('grid').querySelector('button');
+  if (first) first.focus();
+}
+$('backbtn').onclick = closePlayer;
+
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack') && !$('player').hidden) {
+    e.preventDefault(); closePlayer(); return;
+  }
+  if (!$('player').hidden) return;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const cards = [...$('grid').querySelectorAll('button')];
+  const chs = [...$('chbar').querySelectorAll('button')];
+  const all = [...chs, ...cards];
+  if (!all.length) return;
+  const cur = document.activeElement;
+  const i = all.indexOf(cur);
+  e.preventDefault();
+  if (i < 0) { all[0].focus(); return; }
+  if (e.key === 'ArrowRight') all[(i + 1) % all.length].focus();
+  else if (e.key === 'ArrowLeft') all[(i - 1 + all.length) % all.length].focus();
+  else if (e.key === 'ArrowDown') {
+    if (i < chs.length && cards.length) cards[0].focus();
+    else all[Math.min(all.length - 1, i + 3)].focus();
+  } else if (e.key === 'ArrowUp') {
+    if (i >= chs.length && i - chs.length < 3) chs[0].focus();
+    else all[Math.max(0, i - 3)].focus();
+  }
+});
+
+// Kiểm tra khóa TV mỗi 3 giây: hết giờ / tới bài tập tự chuyển ngay sang màn hình đỏ /tv/<id>
+setInterval(async () => {
+  try {
+    const res = await fetch(`/tv-api/${encodeURIComponent(tvId)}/state`);
+    const v = await res.json();
+    if (v?.state?.phase === 'locked' || v?.state?.phase === 'quiz_pending') {
+      location.href = `/tv/${encodeURIComponent(tvId)}`;
+    }
+  } catch {}
+}, 3000);
+
+loadVideos('');
+</script>
+</body>
+</html>

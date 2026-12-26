@@ -82,6 +82,26 @@ pub struct App {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeInfo {
+    pub volume: u8,
+    pub muted: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DiagReport {
+    pub id: String,
+    pub name: String,
+    pub brand: Brand,
+    pub ip: Ipv4Addr,
+    pub ports_open: Vec<u16>,
+    pub online: bool,
+    pub paired: bool,
+    pub power: Option<String>,
+    pub foreground_app: Option<String>,
+    pub hint: String,
+}
+
 /// Trạng thái một tivi để hiện lên giao diện (không bao giờ chứa token).
 #[derive(Clone, Debug, Serialize)]
 pub struct View {
@@ -96,6 +116,8 @@ pub struct View {
     pub power: Option<String>,
     pub has_inputs: bool,
     pub has_text: bool,
+    pub foreground_app: Option<String>,
+    pub volume: Option<VolumeInfo>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -145,6 +167,10 @@ pub(crate) enum Op<'a> {
     Text(&'a str),
     Toast(&'a str),
     OpenUrl(&'a str),
+    ForegroundApp,
+    GetVolume,
+    SetVolume(u8),
+    SetMute(bool),
 }
 
 type Slot = Arc<AsyncMutex<Option<Conn>>>;
@@ -220,17 +246,17 @@ impl Remote {
     }
 
     async fn view(&self, tv: &Tv) -> View {
-        let (online, power, keys) = match tv.brand {
+        let (online, power, keys, foreground_app, volume) = match tv.brand {
             Brand::Samsung => {
                 let dev = samsung::device(&self.http, tv).await;
-                (dev.is_some(), dev.and_then(|d| d.power), samsung::KEYS)
+                (dev.is_some(), dev.and_then(|d| d.power), samsung::KEYS, None, None)
             }
             Brand::Lg => {
-                let (online, power) = self.lg_state(tv).await;
-                (online, power, lg::KEYS)
+                let (online, power, fg, vol) = self.lg_state(tv).await;
+                (online, power, lg::KEYS, fg, vol)
             }
             // Cổng 6095 vẫn trả lời khi tivi ở chế độ chờ nên không biết màn hình có bật không
-            Brand::Xiaomi => (xiaomi::is_ours(&self.http, tv).await, None, xiaomi::KEYS),
+            Brand::Xiaomi => (xiaomi::is_ours(&self.http, tv).await, None, xiaomi::KEYS, None, None),
         };
         if !online {
             self.drop_conn(&tv.id);
@@ -246,24 +272,44 @@ impl Remote {
             power,
             has_inputs: tv.brand == Brand::Lg,
             has_text: tv.brand == Brand::Lg,
+            foreground_app,
+            volume,
         }
     }
 
-    /// Đang trả lời hay không, và "on"/"standby" nếu biết. Không bao giờ làm tivi hiện câu hỏi ghép nối.
-    async fn lg_state(&self, tv: &Tv) -> (bool, Option<String>) {
+    /// Đang trả lời hay không, "on"/"standby", app đang mở và âm lượng nếu biết. Không bao giờ làm tivi hiện câu hỏi ghép nối.
+    async fn lg_state(&self, tv: &Tv) -> (bool, Option<String>, Option<String>, Option<VolumeInfo>) {
         let slot = self.slot(&tv.id);
         let idle = slot.try_lock().is_ok(); // đang bận nghĩa là đang chờ người dùng chọn Cho phép
         if tv.token.is_none() || !idle {
-            return (lg::hello(tv).await.is_some(), None);
+            return (lg::hello(tv).await.is_some(), None, None, None);
         }
         match self.run(&tv.id, false, Op::PowerState).await {
-            Ok(state) => (true, state.as_str().map(str::to_owned)),
+            Ok(state) => {
+                let power = state.as_str().map(str::to_owned);
+                let (fg, vol) = if power.as_deref() == Some("standby") {
+                    (None, None)
+                } else {
+                    let fg = self
+                        .run(&tv.id, false, Op::ForegroundApp)
+                        .await
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned));
+                    let vol = self
+                        .run(&tv.id, false, Op::GetVolume)
+                        .await
+                        .ok()
+                        .and_then(|v| serde_json::from_value::<VolumeInfo>(v).ok());
+                    (fg, vol)
+                };
+                (true, power, fg, vol)
+            }
             Err(e) if e == lg::NEED_PAIRING => {
                 // Khóa đã bị gỡ trên tivi: chờ người dùng bấm phím rồi mới hỏi lại
                 let _ = self.learn(&tv.id, |t| t.token = None);
-                (true, None)
+                (true, None, None, None)
             }
-            Err(_) => (false, None),
+            Err(_) => (false, None, None, None),
         }
     }
 
@@ -414,6 +460,74 @@ impl Remote {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Đọc mã ứng dụng đang mở trên màn hình TV (hỗ trợ LG webOS).
+    pub async fn foreground_app(&self, id: &str) -> Result<Option<String>> {
+        let tv = self.get(id)?;
+        if tv.brand != Brand::Lg || tv.token.is_none() {
+            return Ok(None);
+        }
+        let val = self.run(id, false, Op::ForegroundApp).await?;
+        Ok(val.as_str().map(str::to_owned))
+    }
+
+    /// Đặt mức âm lượng cụ thể (0–100, hỗ trợ LG webOS).
+    pub async fn set_volume(&self, id: &str, volume: u8) -> Result<()> {
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Lg => self.run(id, true, Op::SetVolume(volume.min(100))).await.map(|_| ()),
+            _ => Err("Tivi này chưa hỗ trợ đặt mức âm lượng trực tiếp.".into()),
+        }
+    }
+
+    /// Bật hoặc tắt tiếng trực tiếp (hỗ trợ LG webOS).
+    pub async fn set_mute(&self, id: &str, muted: bool) -> Result<()> {
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Lg => self.run(id, true, Op::SetMute(muted)).await.map(|_| ()),
+            _ => self.key(id, "mute").await,
+        }
+    }
+
+    /// Kiểm tra nhanh sức khỏe kết nối với TV (dò cổng, ghép nối, trạng thái, app đang mở).
+    pub async fn diagnose(&self, id: &str) -> Result<DiagReport> {
+        let tv = self.get(id)?;
+        let p = tv.ports;
+        let check_ports: Vec<u16> = match tv.brand {
+            Brand::Samsung => vec![p.rest, p.ws],
+            Brand::Lg => vec![p.lg_tls, p.lg],
+            Brand::Xiaomi => vec![p.xiaomi],
+        };
+        let open_flags =
+            futures_util::future::join_all(check_ports.iter().map(|port| net::is_open(tv.ip, *port))).await;
+        let ports_open: Vec<u16> =
+            check_ports.into_iter().zip(open_flags).filter_map(|(port, ok)| ok.then_some(port)).collect();
+        let v = self.view(&tv).await;
+        let hint = if ports_open.is_empty() {
+            "Không mở được cổng TV: kiểm tra TV đang bật, cùng mạng Wi-Fi/LAN và đúng IP (nếu đổi IP hãy bấm Nhập IP)."
+                .into()
+        } else if !v.online {
+            "Cổng mạng đang mở nhưng mã thiết bị không khớp — có thể router vừa cấp IP này cho máy khác.".into()
+        } else if !v.paired {
+            "TV đang online nhưng chưa ghép nối: bấm 1 phím bất kỳ rồi chọn Cho phép (Accept) trên màn hình TV.".into()
+        } else if v.power.as_deref() == Some("standby") {
+            "TV đang ở chế độ chờ (Standby) và kết nối hoàn toàn bình thường.".into()
+        } else {
+            "Kết nối TV hoàn toàn bình thường, sẵn sàng điều khiển & giám sát.".into()
+        };
+        Ok(DiagReport {
+            id: tv.id,
+            name: tv.name,
+            brand: tv.brand,
+            ip: tv.ip,
+            ports_open,
+            online: v.online,
+            paired: v.paired,
+            power: v.power,
+            foreground_app: v.foreground_app,
+            hint,
+        })
     }
 
     pub async fn apps(&self, id: &str) -> Result<Vec<App>> {
