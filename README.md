@@ -1,5 +1,7 @@
 # Remote Tivi (Kit-SmartTV) — 100% Rust
 
+> 🌐 **Trang web hướng dẫn cài đặt & sử dụng chi tiết:** **https://oceanhpck.github.io/kit-smarttv/**
+
 Hệ thống điều khiển & kiểm soát giờ xem Smart TV (**Samsung Tizen**, **LG webOS**, **Xiaomi/Redmi MIUI TV**) viết hoàn toàn bằng **Rust** — hoạt động trong mạng LAN nội bộ, không phụ thuộc máy chủ ngoài, tích hợp **tự đếm giờ theo ngày, khung giờ ngủ/học, chế độ Bố Mẹ xem, giải bài tập Lớp 1–5 trên TV, báo cáo 7 ngày, cảnh báo Telegram và KidTiVi (kênh YouTube sạch chặn Shorts)**.
 
 ---
