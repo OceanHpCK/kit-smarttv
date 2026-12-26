@@ -89,6 +89,7 @@ function render() {
   });
   $('inputsbox').hidden = !t.has_inputs;
   $('textbtn').hidden = !t.has_text;
+  $('pinbtn').hidden = Boolean(native);
   $('logoutbtn').hidden = Boolean(native);
   if (t.online && appsFor !== t.id) loadApps();
   if (!t.online && appsFor !== t.id) appsNote('Danh sách hiện khi tivi trả lời.');
@@ -394,6 +395,13 @@ const acts = {
     const id = current;
     if (await ask(`Gỡ ${tv().name}? Muốn dùng lại phải tìm và ghép nối lại.`, 'Gỡ')
         && await run(() => call('remove', { id }), 'Đã gỡ tivi')) refresh();
+  },
+  async changepin() {
+    const pin = await ask('Nhập mã PIN 6 số hiện tại', 'Tiếp', '');
+    if (!pin) return;
+    const new_pin = await ask('Nhập mã PIN mới (6 số, để trống để tự tạo ngẫu nhiên)', 'Đổi PIN', '');
+    if (new_pin === null) return;
+    await run(() => call('change_pin', { pin, new_pin }), p => `Đã đổi mã PIN mới: ${p} (các máy khác đã đăng xuất)`);
   },
   async logout() {
     if (!await ask('Đăng xuất thiết bị này khỏi bộ trung tâm?', 'Đăng xuất')) return;

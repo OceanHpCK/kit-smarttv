@@ -63,7 +63,28 @@ Các tùy chọn dòng lệnh:
 - `--cong <số>`: cổng HTTP (mặc định `8770`).
 - `--dia-chi <url>`: địa chỉ công khai trong LAN để TV mở `/tv/<id>` (bắt buộc truyền IP LAN thật của host nếu chạy trong container NAT).
 - `--du-lieu <thư mục>`: nơi lưu `tivi.json`, `hub.json`, `guard.json` (mặc định `~/.remote-tivi`).
-- `--doi-pin`: tạo mã PIN mới và đăng xuất mọi thiết bị.
+- `--doi-pin`: tạo mã PIN 6 số ngẫu nhiên mới và đăng xuất mọi thiết bị.
+- `--dat-pin <6-số>`: đặt mã PIN 6 số theo ý muốn và đăng xuất mọi thiết bị.
+
+### Cách thay đổi mã PIN
+1. **Ngay trên trình duyệt web** *(nhanh nhất)*:
+   - Mở giao diện Remote Tivi → kéo xuống cuối bấm **Đổi mã PIN** → nhập mã PIN hiện tại → nhập mã PIN 6 số mới (hoặc để trống để tự sinh ngẫu nhiên).
+   - Thiết bị đang thao tác vẫn giữ đăng nhập, các thiết bị khác tự động bị đăng xuất.
+2. **Bằng dòng lệnh (trên máy chạy trực tiếp)**:
+   ```bash
+   # Dừng remote-tivi-hub đang chạy trước, rồi đặt PIN mới (ví dụ 246810) hoặc dùng --doi-pin để tự sinh:
+   remote-tivi-hub --dat-pin 246810
+   ```
+3. **Trong container Droidspaces `debian`**:
+   ```bash
+   # Dừng service, đổi PIN (thay 246810 bằng 6 số bạn muốn, hoặc dùng --doi-pin), rồi bật lại:
+   sudo droidspaces --name=debian run -- bash -lc '
+     systemctl stop remote-tivi-hub.service
+     su - duong -c "timeout 2 /usr/local/bin/remote-tivi-hub --cong 8770 --du-lieu /home/duong/.remote-tivi --dat-pin 246810 || true"
+     systemctl start remote-tivi-hub.service
+     journalctl -u remote-tivi-hub.service -n 6 --no-pager
+   '
+   ```
 
 ### 2. Kiểm thử
 ```bash

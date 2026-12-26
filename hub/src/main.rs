@@ -8,7 +8,8 @@ use tivi_core::Remote;
 const HELP: &str = "Bộ trung tâm Remote Tivi: điều khiển tivi Samsung, LG, Xiaomi từ trình duyệt điện thoại.
 
   remote-tivi-hub                chạy, in địa chỉ và mã PIN
-  remote-tivi-hub --doi-pin      tạo mã PIN mới, đăng xuất mọi điện thoại, rồi chạy
+  remote-tivi-hub --doi-pin      tạo mã PIN mới ngẫu nhiên, đăng xuất mọi điện thoại, rồi chạy
+  remote-tivi-hub --dat-pin 123456  đặt mã PIN 6 số tùy chọn, đăng xuất mọi điện thoại, rồi chạy
 
   --cong <số>        cổng web, mặc định 8770
   --dia-chi <url>    địa chỉ để TV mở màn hình khóa (mặc định http://<IP>:<cổng>)
@@ -19,11 +20,12 @@ struct Options {
     dir: PathBuf,
     public_url: Option<String>,
     new_pin: bool,
+    set_pin: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
     let home = std::env::home_dir().unwrap_or_default();
-    let mut o = Options { port: 8770, dir: home.join(".remote-tivi"), public_url: None, new_pin: false };
+    let mut o = Options { port: 8770, dir: home.join(".remote-tivi"), public_url: None, new_pin: false, set_pin: None };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("Thiếu giá trị sau {arg}"));
@@ -32,6 +34,7 @@ fn options() -> Result<Options, String> {
             "--dia-chi" => o.public_url = Some(value()?),
             "--du-lieu" => o.dir = value()?.into(),
             "--doi-pin" => o.new_pin = true,
+            "--dat-pin" => o.set_pin = Some(value()?),
             _ => return Err(HELP.into()),
         }
     }
@@ -45,7 +48,9 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("Không mở được cổng {}: {e}. Có thể bộ trung tâm đang chạy rồi.", o.port))?;
     let hub = Hub::open(&o.dir, Remote::open(o.dir.join("tivi.json"))?)?;
-    if o.new_pin {
+    if let Some(pin) = &o.set_pin {
+        hub.set_pin(pin)?;
+    } else if o.new_pin {
         hub.reset_pin()?;
     }
     let ip = tivi_core::local_ip().await.map_or_else(|| "<IP của máy này>".into(), |ip| ip.to_string());

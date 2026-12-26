@@ -126,6 +126,46 @@ impl Hub {
         self.edit(|c| *c = Config { pin: new_pin(), sessions: Vec::new() })
     }
 
+    /// Đặt mã PIN 6 số theo ý muốn và đăng xuất mọi điện thoại.
+    pub fn set_pin(&self, pin: &str) -> Result<(), String> {
+        let pin = pin.trim();
+        if pin.len() != 6 || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Mã PIN mới phải gồm đúng 6 chữ số.".into());
+        }
+        self.edit(|c| *c = Config { pin: pin.to_owned(), sessions: Vec::new() })
+    }
+
+    /// Đổi mã PIN từ giao diện web (cần nhập đúng PIN cũ); giữ nguyên phiên hiện tại, đăng xuất các máy khác.
+    fn change_pin(&self, old_pin: &str, new_pin_raw: &str, current_token: &str, ip: IpAddr) -> Result<String, String> {
+        {
+            let mut fails = lock(&self.fails);
+            fails.retain(|_, (_, last)| last.elapsed() < LOCK);
+            let (count, last) = fails.entry(ip).or_insert((0, Instant::now()));
+            if *count >= MAX_FAILS {
+                return Err("Nhập sai nhiều lần. Đợi 1 phút rồi thử lại.".into());
+            }
+            if !equal_hash(&digest(old_pin.trim()), &digest(&self.pin())) {
+                (*count, *last) = (*count + 1, Instant::now());
+                return Err("Mã PIN hiện tại không đúng.".into());
+            }
+            fails.remove(&ip);
+        }
+        let next = new_pin_raw.trim();
+        let chosen = if next.is_empty() {
+            new_pin()
+        } else if next.len() == 6 && next.bytes().all(|b| b.is_ascii_digit()) {
+            next.to_owned()
+        } else {
+            return Err("Mã PIN mới phải gồm đúng 6 chữ số.".into());
+        };
+        let keep = digest(current_token);
+        self.edit(|c| {
+            c.pin = chosen.clone();
+            c.sessions.retain(|s| equal_hash(s, &keep));
+        })?;
+        Ok(chosen)
+    }
+
     fn login(&self, pin: &str, ip: IpAddr) -> Result<String, String> {
         {
             let mut fails = lock(&self.fails);
@@ -268,6 +308,7 @@ struct Args {
     ip: String,
     name: String,
     pin: String,
+    new_pin: String,
     choice: Option<usize>,
     config: Option<guard::GuardConfig>,
 }
@@ -293,6 +334,13 @@ async fn api(
         return match hub.logout(&headers) {
             Ok(()) => Json(Value::Null).into_response(),
             Err(why) => fail(StatusCode::INTERNAL_SERVER_ERROR, &why),
+        };
+    }
+    if command == "change_pin" {
+        let token = headers.get("x-token").and_then(|v| v.to_str().ok()).unwrap_or_default();
+        return match hub.change_pin(&args.pin, &args.new_pin, token, from.ip()) {
+            Ok(pin) => Json(json!(pin)).into_response(),
+            Err(why) => fail(StatusCode::BAD_REQUEST, &why),
         };
     }
     // Tách tác vụ: điện thoại ngắt giữa chừng thì việc ghép nối và lưu khóa vẫn chạy xong
