@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#12161d"/>
+      <stop offset="100%" stop-color="#1b2230"/>
+    </linearGradient>
+    <linearGradient id="hubGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#283142"/>
+      <stop offset="100%" stop-color="#1f2633"/>
+    </linearGradient>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffb23e"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#5fd08a"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrowRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1120" height="620" rx="20" fill="url(#bg)"/>
+
+  <!-- Title -->
+  <text x="560" y="42" text-anchor="middle" fill="#f1f5f9" font-size="24" font-weight="800">Kiến trúc &amp; Quy trình hoạt động — Remote Tivi (Kit-SmartTV)</text>
+  <text x="560" y="66" text-anchor="middle" fill="#94a3b8" font-size="14">Hoạt động hoàn toàn trong mạng Wi-Fi / LAN nội bộ · Không cần cài app trên TV</text>
+
+  <!-- LAN Container Dashed Box -->
+  <rect x="28" y="86" width="1064" height="332" rx="18" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="8 6"/>
+  <rect x="46" y="75" width="218" height="22" rx="6" fill="#161b24"/>
+  <text x="56" y="91" fill="#60a5fa" font-size="12" font-weight="700">MẠNG WI-FI / LAN NỘI BỘ NHÀ</text>
+
+  <!-- CARD 1: PHONE -->
+  <rect x="52" y="114" width="276" height="282" rx="16" fill="#202736" stroke="#3b82f6" stroke-width="2"/>
+  <rect x="52" y="114" width="276" height="46" rx="16" fill="#1d4ed8"/>
+  <rect x="52" y="144" width="276" height="16" fill="#1d4ed8"/>
+  <text x="190" y="143" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">📱 Điện thoại Phụ huynh</text>
+
+  <text x="72" y="186" fill="#e2e8f0" font-size="13.5" font-weight="700">Trình duyệt / PWA (iOS &amp; Android)</text>
+  <text x="72" y="206" fill="#94a3b8" font-size="12.5">• Mở http://&lt;IP-Server&gt;:8770</text>
+  <text x="72" y="226" fill="#94a3b8" font-size="12.5">• Đăng nhập bằng Mã PIN 6 số</text>
+
+  <line x1="72" y1="242" x2="308" y2="242" stroke="#334155" stroke-width="1"/>
+  <text x="72" y="264" fill="#ffb23e" font-size="13" font-weight="700">Chức năng điều khiển:</text>
+  <text x="72" y="284" fill="#cbd5e1" font-size="12.5">• Phím điều hướng, âm lượng, media</text>
+  <text x="72" y="304" fill="#cbd5e1" font-size="12.5">• Đổi nguồn HDMI, mở app, nhập chữ</text>
+  <text x="72" y="324" fill="#cbd5e1" font-size="12.5">• Cài hẹn giờ xem &amp; thời gian khóa</text>
+  <text x="72" y="344" fill="#cbd5e1" font-size="12.5">• Chọn Lớp (1–5) &amp; Môn bài tập</text>
+  <text x="72" y="364" fill="#cbd5e1" font-size="12.5">• Mở khóa / Đổi mã PIN phụ huynh</text>
+
+  <!-- CARD 2: SERVER HUB -->
+  <rect x="406" y="114" width="308" height="282" rx="16" fill="url(#hubGrad)" stroke="#ffb23e" stroke-width="2.5"/>
+  <rect x="406" y="114" width="308" height="46" rx="16" fill="#d97706"/>
+  <rect x="406" y="144" width="308" height="16" fill="#d97706"/>
+  <text x="560" y="143" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">🖥️ Bộ trung tâm (remote-tivi-hub)</text>
+
+  <text x="426" y="185" fill="#fef3c7" font-size="13" font-weight="700">Chạy 24/24 (Linux / Debian / Termux / Win)</text>
+
+  <!-- Sub-boxes inside Server -->
+  <rect x="424" y="198" width="272" height="52" rx="10" fill="#161b24" stroke="#475569" stroke-width="1"/>
+  <text x="436" y="218" fill="#60a5fa" font-size="12.5" font-weight="700">Web &amp; API Server (Cổng 8770)</text>
+  <text x="436" y="237" fill="#94a3b8" font-size="11.5">/ (UI điện thoại) · /tv/&lt;id&gt; (Màn hình TV)</text>
+
+  <rect x="424" y="260" width="272" height="56" rx="10" fill="#161b24" stroke="#475569" stroke-width="1"/>
+  <text x="436" y="280" fill="#ffb23e" font-size="12.5" font-weight="700">Động cơ Hẹn giờ &amp; Bài tập (guard.rs)</text>
+  <text x="436" y="299" fill="#94a3b8" font-size="11.5">Đếm giờ xem · Khóa đếm ngược · Sinh đề Lớp 1–5</text>
+
+  <rect x="424" y="326" width="272" height="54" rx="10" fill="#161b24" stroke="#475569" stroke-width="1"/>
+  <text x="436" y="346" fill="#5fd08a" font-size="12.5" font-weight="700">Lõi điều khiển TV (tivi-core)</text>
+  <text x="436" y="365" fill="#94a3b8" font-size="11.5">Lưu: tivi.json · hub.json (PIN) · guard.json</text>
+
+  <!-- CARD 3: SMART TV -->
+  <rect x="792" y="114" width="276" height="282" rx="16" fill="#202736" stroke="#5fd08a" stroke-width="2"/>
+  <rect x="792" y="114" width="276" height="46" rx="16" fill="#15803d"/>
+  <rect x="792" y="144" width="276" height="16" fill="#15803d"/>
+  <text x="930" y="143" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="700">📺 Smart TV (Không cài app)</text>
+
+  <text x="812" y="186" fill="#e2e8f0" font-size="13" font-weight="700">Hỗ trợ trực tiếp qua LAN:</text>
+  <text x="812" y="206" fill="#94a3b8" font-size="12.5">• LG webOS (SSAP WSS 3001 / 3000)</text>
+  <text x="812" y="226" fill="#94a3b8" font-size="12.5">• Samsung Tizen (REST 8001, WSS 8002)</text>
+  <text x="812" y="246" fill="#94a3b8" font-size="12.5">• Xiaomi / Redmi (MIUI HTTP 6095)</text>
+
+  <!-- Mini TV screen preview -->
+  <rect x="812" y="262" width="236" height="116" rx="10" fill="#991b1b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="930" y="286" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="800">😴 Hết giờ xem / 🧠 Bài tập</text>
+  <text x="930" y="306" text-anchor="middle" fill="#fecaca" font-size="11.5">Tự mở trình duyệt TV tới /tv/&lt;id&gt;</text>
+  <rect x="830" y="318" width="94" height="24" rx="6" fill="#1e294b"/>
+  <text x="877" y="334" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">Tắt tivi / Đáp án</text>
+  <rect x="934" y="318" width="96" height="24" rx="6" fill="#ffffff"/>
+  <text x="982" y="334" text-anchor="middle" fill="#1e294b" font-size="10.5" font-weight="700">Bố mẹ (PIN)</text>
+  <text x="930" y="364" text-anchor="middle" fill="#fde047" font-size="11" font-weight="600">Bé dùng Remote TV (Mũi tên + OK)</text>
+
+  <!-- ARROWS: Phone <-> Hub -->
+  <line x1="330" y1="215" x2="402" y2="215" stroke="#60a5fa" stroke-width="2.5" marker-end="url(#arrowBlue)"/>
+  <text x="366" y="206" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">HTTP/API</text>
+  <line x1="404" y1="255" x2="332" y2="255" stroke="#ffb23e" stroke-width="2.5" marker-end="url(#arrowAmber)"/>
+  <text x="366" y="272" text-anchor="middle" fill="#fcd34d" font-size="11" font-weight="700">Trạng thái</text>
+
+  <!-- ARROWS: Hub <-> TV -->
+  <line x1="716" y1="210" x2="788" y2="210" stroke="#5fd08a" stroke-width="2.5" marker-end="url(#arrowGreen)"/>
+  <text x="752" y="200" text-anchor="middle" fill="#86efac" font-size="11" font-weight="700">Phím / Mở URL</text>
+  <line x1="790" y1="295" x2="718" y2="295" stroke="#f87171" stroke-width="2.5" marker-end="url(#arrowRed)"/>
+  <text x="752" y="313" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">Nộp bài / PIN</text>
+
+  <!-- BOTTOM WORKFLOW STRIP -->
+  <text x="48" y="452" fill="#f1f5f9" font-size="15" font-weight="800">Quy trình Hẹn giờ &amp; Giải bài tập tự động:</text>
+
+  <!-- Step 1 -->
+  <rect x="48" y="468" width="236" height="122" rx="14" fill="#1e293b" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="64" y="494" fill="#60a5fa" font-size="13.5" font-weight="800">1. Phụ huynh cài đặt</text>
+  <text x="64" y="516" fill="#cbd5e1" font-size="12">Chọn thời gian xem (vd: 15p),</text>
+  <text x="64" y="534" fill="#cbd5e1" font-size="12">khóa (15p), lời nhắn, Lớp (1–5),</text>
+  <text x="64" y="552" fill="#cbd5e1" font-size="12">Môn (Toán/TV/Anh) rồi bấm</text>
+  <text x="64" y="570" fill="#ffb23e" font-size="12" font-weight="700">Bắt đầu</text>
+
+  <line x1="286" y1="529" x2="310" y2="529" stroke="#ffb23e" stroke-width="2.5" marker-end="url(#arrowAmber)"/>
+
+  <!-- Step 2 -->
+  <rect x="314" y="468" width="236" height="122" rx="14" fill="#1e293b" stroke="#ffb23e" stroke-width="1.5"/>
+  <text x="330" y="494" fill="#ffb23e" font-size="13.5" font-weight="800">2. Đến giờ hỏi bài / hết giờ</text>
+  <text x="330" y="516" fill="#cbd5e1" font-size="12">Server tự mở trang /tv/&lt;id&gt;</text>
+  <text x="330" y="534" fill="#cbd5e1" font-size="12">toàn màn hình trên TV (hoặc</text>
+  <text x="330" y="552" fill="#cbd5e1" font-size="12">tắt TV) và khóa điều khiển.</text>
+  <text x="330" y="570" fill="#94a3b8" font-size="11.5">Tự nhắc lại mỗi 15s nếu thoát ra</text>
+
+  <line x1="552" y1="529" x2="576" y2="529" stroke="#ffb23e" stroke-width="2.5" marker-end="url(#arrowAmber)"/>
+
+  <!-- Step 3 -->
+  <rect x="580" y="468" width="236" height="122" rx="14" fill="#1e293b" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="596" y="494" fill="#93c5fd" font-size="13.5" font-weight="800">3. Bé giải bài trên TV</text>
+  <text x="596" y="516" fill="#cbd5e1" font-size="12">Dùng phím Mũi tên + OK trên</text>
+  <text x="596" y="534" fill="#cbd5e1" font-size="12">remote TV thật để chọn 1 trong</text>
+  <text x="596" y="552" fill="#cbd5e1" font-size="12">4 đáp án trực tiếp trên màn</text>
+  <text x="596" y="570" fill="#cbd5e1" font-size="12">hình TV lớn.</text>
+
+  <line x1="818" y1="529" x2="842" y2="529" stroke="#ffb23e" stroke-width="2.5" marker-end="url(#arrowAmber)"/>
+
+  <!-- Step 4 -->
+  <rect x="846" y="468" width="226" height="122" rx="14" fill="#1e293b" stroke="#5fd08a" stroke-width="1.5"/>
+  <text x="862" y="494" fill="#5fd08a" font-size="13.5" font-weight="800">4. Kết quả</text>
+  <text x="862" y="518" fill="#86efac" font-size="12" font-weight="700">✓ Đúng: Tự bấm Back xem tiếp</text>
+  <text x="862" y="540" fill="#fca5a5" font-size="12" font-weight="700">✗ Sai: Khóa phạt +1p rồi hỏi lại</text>
+  <text x="862" y="564" fill="#cbd5e1" font-size="11.5">Hết giờ: Khóa đỏ đếm ngược</text>
+  <text x="862" y="580" fill="#94a3b8" font-size="11">Phụ huynh mở khóa bằng PIN 6 số</text>
+</svg>

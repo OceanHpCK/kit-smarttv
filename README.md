@@ -6,6 +6,31 @@ Hướng triển khai chính là bộ trung tâm **`hub/`** (`remote-tivi-hub`):
 
 ---
 
+## Sơ đồ & Quy trình hoạt động
+
+![Sơ đồ kiến trúc và quy trình hoạt động Remote Tivi](docs/architecture.svg)
+
+```mermaid
+sequenceDiagram
+    participant P as 📱 Điện thoại Phụ huynh
+    participant H as 🖥️ Server remote-tivi-hub (:8770)
+    participant T as 📺 Smart TV (LAN)
+
+    P->>H: Đăng nhập PIN 6 số & cấu hình Hẹn giờ / Bài tập
+    P->>H: Bấm "Bắt đầu" (vd: xem 15p, hỏi bài mỗi 5p)
+    Note over H: Bộ đếm guard.rs chạy nền 24/24
+    H->>T: Đến giờ hỏi bài: mở /tv/<id> toàn màn hình trên TV
+    T->>H: Bé dùng remote TV chọn đáp án (POST /tv-api/<id>/answer)
+    alt Trả lời đúng
+        H-->>T: Hiện chúc mừng 🎉 & tự bấm Back quay lại xem tiếp
+    else Trả lời sai
+        H-->>T: Hiện màn hình đỏ khóa phạt (+1 phút), hết phạt ra câu mới
+    end
+    H->>T: Hết 15 phút: Hiện màn hình đỏ đếm ngược (hoặc tắt TV)
+```
+
+---
+
 ## Kiến trúc dự án
 
 | Thành phần | Vai trò |
