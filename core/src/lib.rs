@@ -1,0 +1,478 @@
+//! Lõi điều khiển tivi Samsung, LG, Xiaomi/Redmi, không phụ thuộc giao diện.
+//! Dùng chung cho app (`src-tauri`) và bộ trung tâm (`hub`).
+//!
+//! Trước mỗi lần kết nối đều kiểm tra đúng chiếc tivi đã lưu, vì IP do DHCP cấp có thể
+//! đã chuyển sang một thiết bị khác.
+
+mod lg;
+mod net;
+mod samsung;
+mod ws;
+mod xiaomi;
+
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::Mutex as AsyncMutex;
+
+/// Lỗi là câu tiếng Việt hiện thẳng cho người dùng.
+pub type Result<T> = std::result::Result<T, String>;
+
+pub(crate) const NOT_FOUND: &str = "Không thấy tivi. Tivi đang tắt, khác mạng hoặc đã đổi IP: bấm Tìm tivi.";
+
+pub(crate) const NOT_ALLOWED: &str = "Tivi chưa cho phép. Bấm lại rồi chọn Cho phép trên tivi.";
+const LOST: &str = "Mất kết nối với tivi, thử bấm lại.";
+
+/// IP của máy này trong Wi-Fi hoặc mạng dây.
+pub use net::local_ip;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Brand {
+    Samsung,
+    Lg,
+    Xiaomi,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tv {
+    pub id: String,
+    pub brand: Brand,
+    pub name: String,
+    pub ip: Ipv4Addr,
+    /// Mã máy: DUID của Samsung, `lg:…` của LG, `mac:…` hoặc `ip:…` của Xiaomi.
+    pub uid: String,
+    /// Dùng để bật từ xa. LG có cả mạng dây và Wi-Fi nên có thể gồm hai địa chỉ, cách nhau dấu phẩy.
+    #[serde(default)]
+    pub mac: Option<String>,
+    /// Token Samsung hoặc khóa LG, tivi cấp sau khi người dùng chọn Cho phép.
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub ports: Ports,
+}
+
+/// Cổng của tivi. Chỉ khác mặc định khi kiểm tra với tivi giả lập.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ports {
+    pub rest: u16,
+    pub ws: u16,
+    pub xiaomi: u16,
+    pub lg_tls: u16,
+    pub lg: u16,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Ports { rest: 8001, ws: 8002, xiaomi: 6095, lg_tls: 3001, lg: 3000 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+}
+
+/// Trạng thái một tivi để hiện lên giao diện (không bao giờ chứa token).
+#[derive(Clone, Debug, Serialize)]
+pub struct View {
+    pub id: String,
+    pub name: String,
+    pub brand: Brand,
+    pub ip: Ipv4Addr,
+    pub keys: Vec<&'static str>,
+    pub paired: bool,
+    pub online: bool,
+    /// "on", "standby", hoặc None khi tivi không cho biết.
+    pub power: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Found {
+    pub found: usize,
+    pub added: usize,
+    pub moved: usize,
+}
+
+/// Kết nối điều khiển đang mở. LG gửi phím qua một kết nối phụ, mở khi cần.
+pub(crate) struct Conn {
+    main: ws::Socket,
+    pointer: Option<ws::Socket>,
+    last_id: u64,
+}
+
+impl Conn {
+    fn new(main: ws::Socket) -> Conn {
+        Conn { main, pointer: None, last_id: 0 }
+    }
+}
+
+pub(crate) struct Opened {
+    conn: Conn,
+    /// Token hoặc khóa mới, và MAC mới biết, cần lưu lại.
+    token: Option<String>,
+    mac: Option<String>,
+}
+
+pub(crate) enum Fail {
+    /// Kết nối đứt: nối lại rồi thử lần nữa.
+    Lost,
+    /// Tivi trả lời là không làm.
+    Refused(String),
+}
+
+/// Lệnh đi qua kết nối điều khiển. Samsung chỉ dùng `Key`.
+#[derive(Clone, Copy)]
+pub(crate) enum Op<'a> {
+    Key(&'a str),
+    PowerState,
+    Off,
+    Apps,
+    Launch(&'a str),
+}
+
+type Slot = Arc<AsyncMutex<Option<Conn>>>;
+
+pub struct Remote {
+    path: PathBuf,
+    tvs: Mutex<Vec<Tv>>,
+    conns: Mutex<HashMap<String, Slot>>,
+    scanning: AsyncMutex<()>,
+    http: reqwest::Client,
+    ports: Ports,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Remote {
+    pub fn open(path: impl AsRef<Path>) -> Result<Remote> {
+        Self::with_ports(path, Ports::default())
+    }
+
+    /// Như `open`, nhưng dò tivi ở các cổng khác (dùng cho kiểm tra).
+    pub fn with_ports(path: impl AsRef<Path>, ports: Ports) -> Result<Remote> {
+        let path = path.as_ref().to_path_buf();
+        let tvs = match std::fs::read(&path) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map_err(|e| format!("File danh sách tivi bị hỏng ({}): {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("Không đọc được danh sách tivi: {e}")),
+        };
+        Ok(Remote {
+            path,
+            tvs: Mutex::new(tvs),
+            conns: Mutex::default(),
+            scanning: AsyncMutex::new(()),
+            http: net::client()?,
+            ports,
+        })
+    }
+
+    /// Sửa danh sách rồi lưu; lưu hỏng thì giữ nguyên danh sách cũ.
+    fn edit<R>(&self, change: impl FnOnce(&mut Vec<Tv>) -> Result<R>) -> Result<R> {
+        let mut tvs = lock(&self.tvs);
+        let mut next = tvs.clone();
+        let out = change(&mut next)?;
+        write_private(&self.path, &next).map_err(|e| format!("Không lưu được danh sách tivi: {e}"))?;
+        *tvs = next;
+        Ok(out)
+    }
+
+    fn get(&self, id: &str) -> Result<Tv> {
+        lock(&self.tvs).iter().find(|t| t.id == id).cloned().ok_or_else(|| "Không có tivi này.".into())
+    }
+
+    fn slot(&self, id: &str) -> Slot {
+        lock(&self.conns).entry(id.into()).or_default().clone()
+    }
+
+    fn drop_conn(&self, id: &str) {
+        lock(&self.conns).remove(id);
+    }
+
+    /// Bỏ mọi kết nối cũ. Gọi khi app trở lại màn hình: lúc điện thoại ngủ, kết nối có thể
+    /// đã đứt mà không báo, khiến phím bấm đầu tiên bị mất.
+    pub fn reset(&self) {
+        lock(&self.conns).clear();
+    }
+
+    pub async fn list(&self) -> Vec<View> {
+        let tvs = lock(&self.tvs).clone();
+        futures_util::future::join_all(tvs.iter().map(|tv| self.view(tv))).await
+    }
+
+    async fn view(&self, tv: &Tv) -> View {
+        let (online, power, keys) = match tv.brand {
+            Brand::Samsung => {
+                let dev = samsung::device(&self.http, tv).await;
+                (dev.is_some(), dev.and_then(|d| d.power), samsung::KEYS)
+            }
+            Brand::Lg => {
+                let (online, power) = self.lg_state(tv).await;
+                (online, power, lg::KEYS)
+            }
+            // Cổng 6095 vẫn trả lời khi tivi ở chế độ chờ nên không biết màn hình có bật không
+            Brand::Xiaomi => (xiaomi::is_ours(&self.http, tv).await, None, xiaomi::KEYS),
+        };
+        if !online {
+            self.drop_conn(&tv.id);
+        }
+        View {
+            id: tv.id.clone(),
+            name: tv.name.clone(),
+            brand: tv.brand,
+            ip: tv.ip,
+            keys: keys.iter().map(|k| k.0).collect(),
+            paired: tv.brand == Brand::Xiaomi || self.get(&tv.id).is_ok_and(|t| t.token.is_some()),
+            online,
+            power,
+        }
+    }
+
+    /// Đang trả lời hay không, và "on"/"standby" nếu biết. Không bao giờ làm tivi hiện câu hỏi ghép nối.
+    async fn lg_state(&self, tv: &Tv) -> (bool, Option<String>) {
+        let slot = self.slot(&tv.id);
+        let idle = slot.try_lock().is_ok(); // đang bận nghĩa là đang chờ người dùng chọn Cho phép
+        if tv.token.is_none() || !idle {
+            return (lg::hello(tv).await.is_some(), None);
+        }
+        match self.run(&tv.id, false, Op::PowerState).await {
+            Ok(state) => (true, state.as_str().map(str::to_owned)),
+            Err(e) if e == lg::NEED_PAIRING => {
+                // Khóa đã bị gỡ trên tivi: chờ người dùng bấm phím rồi mới hỏi lại
+                let _ = self.learn(&tv.id, |t| t.token = None);
+                (true, None)
+            }
+            Err(_) => (false, None),
+        }
+    }
+
+    fn learn(&self, id: &str, change: impl FnOnce(&mut Tv)) -> Result<()> {
+        self.edit(|tvs| {
+            if let Some(tv) = tvs.iter_mut().find(|t| t.id == id) {
+                change(tv);
+            }
+            Ok(())
+        })
+    }
+
+    pub async fn key(&self, id: &str, key: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        let keys = match tv.brand {
+            Brand::Samsung => samsung::KEYS,
+            Brand::Lg => lg::KEYS,
+            Brand::Xiaomi => xiaomi::KEYS,
+        };
+        let code = keys.iter().find(|k| k.0 == key).ok_or("Tivi này không có phím đó.")?.1;
+        if tv.brand == Brand::Xiaomi {
+            return xiaomi::key(&self.http, &tv, code).await;
+        }
+        self.run(id, true, Op::Key(code)).await.map(|_| ())
+    }
+
+    /// Chạy lệnh qua kết nối điều khiển (Samsung, LG), tự mở và mở lại khi cần.
+    /// `ask`: cho phép tivi hiện câu hỏi ghép nối.
+    async fn run(&self, id: &str, ask: bool, op: Op<'_>) -> Result<Value> {
+        let slot = self.slot(id);
+        let mut slot = slot.lock().await;
+        for _ in 0..2 {
+            let tv = self.get(id)?; // đọc lại: lệnh trước có thể vừa nhận token
+            if !slot.as_ref().is_some_and(|c| c.main.alive()) {
+                *slot = None;
+                let new = match tv.brand {
+                    Brand::Lg => lg::open(&tv, ask).await?,
+                    _ => samsung::open(&self.http, &tv).await?,
+                };
+                if (new.token.is_some() && new.token != tv.token) || (new.mac.is_some() && new.mac != tv.mac) {
+                    self.learn(id, |t| {
+                        t.token = new.token.or(t.token.take());
+                        t.mac = new.mac.or(t.mac.take());
+                    })?;
+                }
+                *slot = Some(new.conn);
+            }
+            let Some(conn) = slot.as_mut() else { break };
+            let done = match (tv.brand, op) {
+                (Brand::Lg, op) => lg::run(conn, &tv, op).await,
+                (_, Op::Key(code)) => samsung::key(conn, code).await.map(|_| Value::Null),
+                _ => Err(Fail::Refused("Tivi này không có lệnh đó.".into())),
+            };
+            match done {
+                Ok(value) => return Ok(value),
+                Err(Fail::Refused(why)) => return Err(why),
+                Err(Fail::Lost) => *slot = None,
+            }
+        }
+        Err(LOST.into())
+    }
+
+    /// Bật hoặc tắt. Trả về câu thông báo cho người dùng.
+    pub async fn power(&self, id: &str) -> Result<&'static str> {
+        const SENT: &str = "Đã gửi lệnh nguồn";
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Samsung if samsung::device(&self.http, &tv).await.is_some() => {
+                return self.run(id, true, Op::Key("KEY_POWER")).await.map(|_| SENT);
+            }
+            Brand::Xiaomi if xiaomi::is_ours(&self.http, &tv).await => {
+                return xiaomi::key(&self.http, &tv, "power").await.map(|_| SENT);
+            }
+            // LG ở chế độ chờ vẫn có thể trả lời, nên phải hỏi trạng thái
+            Brand::Lg => match self.run(id, true, Op::PowerState).await {
+                Ok(state) if state != "standby" => return self.run(id, true, Op::Off).await.map(|_| SENT),
+                Err(e) if e != NOT_FOUND => return Err(e),
+                _ => {}
+            },
+            _ => {}
+        }
+        // Đọc lại: MAC của LG chỉ biết sau khi kết nối
+        net::wake_on_lan(self.get(id)?.mac.as_deref(), tv.ip).await?;
+        Ok("Đã gửi tín hiệu bật tivi")
+    }
+
+    pub async fn apps(&self, id: &str) -> Result<Vec<App>> {
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Samsung => samsung::apps(&self.http, &tv).await,
+            Brand::Lg if tv.token.is_none() => Err("Bấm một phím bất kỳ để ghép nối trước.".into()),
+            Brand::Lg => Ok(lg::read_apps(&self.run(id, false, Op::Apps).await?)),
+            Brand::Xiaomi => xiaomi::apps(&self.http, &tv).await,
+        }
+    }
+
+    pub async fn launch(&self, id: &str, app: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Samsung => samsung::launch(&self.http, &tv, app).await,
+            Brand::Lg => self.run(id, true, Op::Launch(app)).await.map(|_| ()),
+            Brand::Xiaomi => xiaomi::launch(&self.http, &tv, app).await,
+        }
+    }
+
+    pub fn rename(&self, id: &str, name: &str) -> Result<()> {
+        let name = clean_name(name).ok_or("Tên không được để trống.")?;
+        self.edit(|tvs| {
+            tvs.iter_mut().find(|t| t.id == id).ok_or("Không có tivi này.")?.name = name;
+            Ok(())
+        })
+    }
+
+    pub fn remove(&self, id: &str) -> Result<()> {
+        self.edit(|tvs| {
+            tvs.retain(|t| t.id != id);
+            Ok(())
+        })?;
+        self.drop_conn(id);
+        Ok(())
+    }
+
+    /// Dò dải /24 mà máy này đang ở, thêm tivi mới và sửa IP của tivi đã chuyển địa chỉ.
+    pub async fn scan(&self) -> Result<Found> {
+        let _only_one = self.scanning.try_lock().map_err(|_| "Đang tìm tivi, đợi vài giây.")?;
+        let me = net::local_ip().await.ok_or("Máy này chưa nối mạng nội bộ.")?;
+        let [a, b, c, own] = me.octets();
+        let ips = (1..255).filter(|d| *d != own).map(|d| Ipv4Addr::new(a, b, c, d)).collect();
+        let found = self.probe_all(ips).await;
+        self.merge(found)
+    }
+
+    /// Thêm tivi theo IP người dùng nhập, khi tivi ở dải mạng khác.
+    pub async fn add_ip(&self, ip: &str) -> Result<Found> {
+        let ip: Ipv4Addr = ip.trim().parse().map_err(|_| "Địa chỉ IP không đúng, ví dụ 192.168.1.20.")?;
+        if !(ip.is_private() || ip.is_link_local() || ip.is_loopback()) {
+            return Err("Chỉ dùng được địa chỉ trong mạng nội bộ.".into());
+        }
+        let found = self.probe_all(vec![ip]).await;
+        if found.is_empty() {
+            return Err("Không thấy tivi Samsung, LG hoặc Xiaomi ở địa chỉ này.".into());
+        }
+        self.merge(found)
+    }
+
+    async fn probe_all(&self, ips: Vec<Ipv4Addr>) -> Vec<Tv> {
+        use futures_util::stream::{self, StreamExt};
+        // iOS và macOS giới hạn khoảng 256 kết nối cùng lúc; mỗi máy dò 4 cổng
+        stream::iter(ips).map(|ip| self.probe(ip)).buffer_unordered(48).filter_map(|tv| async { tv }).collect().await
+    }
+
+    async fn probe(&self, ip: Ipv4Addr) -> Option<Tv> {
+        let p = self.ports;
+        let open =
+            futures_util::future::join_all([p.rest, p.xiaomi, p.lg_tls, p.lg].map(|port| net::is_open(ip, port)));
+        let open = open.await;
+        if open[0] {
+            if let Some(tv) = samsung::probe(&self.http, ip, p).await {
+                return Some(tv);
+            }
+        }
+        if open[1] {
+            if let Some(tv) = xiaomi::probe(&self.http, ip, p).await {
+                return Some(tv);
+            }
+        }
+        if open[2] || open[3] {
+            return lg::probe(ip, p).await;
+        }
+        None
+    }
+
+    fn merge(&self, found: Vec<Tv>) -> Result<Found> {
+        let mut moved = Vec::new();
+        let out = self.edit(|tvs| {
+            let mut n = Found { found: found.len(), ..Found::default() };
+            for new in found {
+                match tvs.iter_mut().find(|t| t.uid == new.uid) {
+                    Some(old) if old.ip != new.ip => {
+                        old.ip = new.ip;
+                        moved.push(old.id.clone());
+                        n.moved += 1;
+                    }
+                    Some(_) => {}
+                    None => {
+                        tvs.push(new);
+                        n.added += 1;
+                    }
+                }
+            }
+            Ok(n)
+        })?;
+        moved.iter().for_each(|id| self.drop_conn(id));
+        Ok(out)
+    }
+}
+
+/// Ghi JSON vào file chỉ chủ máy đọc được. Ghi ra file tạm trước để mất điện không làm hỏng file cũ.
+pub fn write_private(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let file = opts.open(&tmp)?;
+    serde_json::to_writer_pretty(&file, value)?;
+    file.sync_all()?;
+    drop(file); // Windows không đổi tên được file đang mở
+    std::fs::rename(&tmp, path)
+}
+
+pub(crate) fn new_id() -> String {
+    format!("{:08x}", fastrand::u32(..))
+}
+
+/// Gộp khoảng trắng, cắt 40 ký tự; None nếu rỗng.
+pub(crate) fn clean_name(raw: &str) -> Option<String> {
+    let name: String =
+        raw.replace("&quot;", "\"").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+    (!name.is_empty()).then_some(name)
+}

@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Chỉ dùng các lệnh của app, không mở thêm quyền hệ thống",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

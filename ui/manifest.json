@@ -1,0 +1,1 @@
+{"name": "Remote Tivi", "short_name": "Remote", "lang": "vi", "start_url": "/", "display": "standalone", "background_color": "#161a21", "theme_color": "#161a21", "icons": [{"src": "/icon.png", "sizes": "180x180", "type": "image/png"}]}

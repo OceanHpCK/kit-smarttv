@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161a21">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Remote Tivi">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<title>Remote Tivi</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #161a21; --body: #20252e; --key: #2c333e; --press: #3d4654;
+    --text: #e8ecf1; --dim: #9ba6b5; --amber: #ffb23e; --red: #ff6b5e; --green: #5fd08a;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
+         font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 420px; margin: 0 auto;
+         padding: calc(16px + env(safe-area-inset-top)) 16px calc(88px + env(safe-area-inset-bottom)); }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; background: var(--key); cursor: pointer; touch-action: manipulation;
+           user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  button:active, button.held { background: var(--press); }
+  button:disabled { opacity: .35; cursor: default; }
+  [data-key] { touch-action: none; } /* chạm vào phím là bấm, không cuộn trang */
+  :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2;
+        stroke-linecap: round; stroke-linejoin: round; display: block; margin: auto; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  h2 { font-size: 15px; font-weight: 600; margin: 0; color: var(--dim); }
+  p { margin: 0 0 16px; color: var(--dim); }
+
+  #tabs { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 4px 16px; scrollbar-width: none; }
+  #tabs button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: none; color: var(--dim); }
+  #tabs button[aria-pressed=true] { background: var(--key); color: var(--text); font-weight: 600; }
+
+  .head { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  .head div { flex: 1; min-width: 0; }
+  #name { font-size: 22px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+  #state { color: var(--dim); font-size: 15px; }
+  #state::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+                   background: var(--dim); margin-right: 7px; }
+  #state.on::before { background: var(--green); }
+  #power { width: 60px; height: 60px; border-radius: 50%; color: var(--red); flex: none; }
+
+  .remote { background: var(--body); border-radius: 36px; padding: 24px; }
+  .pad { position: relative; width: min(100%, 272px); aspect-ratio: 1; margin: 0 auto 24px;
+         border-radius: 50%; background: var(--key); overflow: hidden; }
+  .pad button { position: absolute; background: none; }
+  .pad button:active, .pad button.held { background: var(--press); }
+  .pad [data-key=up], .pad [data-key=down] { left: 25%; width: 50%; height: 31%; }
+  .pad [data-key=left], .pad [data-key=right] { top: 25%; height: 50%; width: 31%; }
+  .pad [data-key=up] { top: 0; } .pad [data-key=down] { bottom: 0; }
+  .pad [data-key=left] { left: 0; } .pad [data-key=right] { right: 0; }
+  .pad [data-key=ok] { inset: 31%; border-radius: 50%; background: var(--amber); color: #2a1a00;
+                       font-weight: 700; font-size: 20px; }
+  .pad [data-key=ok]:active { background: #ffc978; }
+  .pad button:focus-visible { outline-offset: -4px; }
+
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; margin-bottom: 16px; }
+  .row button { min-height: 60px; border-radius: 18px; font-size: 13px; color: var(--text); }
+  .row button span { display: block; margin-top: 2px; }
+  .rockers { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .rockers:has(> [hidden]) { justify-content: center; }
+  .rocker { flex: 1; max-width: 96px; border-radius: 28px; background: var(--key); overflow: hidden; text-align: center; }
+  .rocker button { width: 100%; height: 58px; background: none; }
+  .rocker button:active, .rocker button.held { background: var(--press); }
+  .rocker small { display: block; color: var(--dim); font-size: 13px; }
+  .rocker button:focus-visible { outline-offset: -4px; }
+  .mid { display: grid; gap: 12px; margin: auto; }
+  .mid button { width: 64px; height: 64px; border-radius: 50%; }
+
+  .section { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 8px; min-height: 44px; }
+  .link { background: none; color: var(--amber); min-height: 44px; padding: 0 8px; border-radius: 10px; }
+  #apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+  #apps button { min-height: 56px; border-radius: 16px; padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 24px -8px 0; }
+
+  dialog { width: min(360px, calc(100vw - 32px)); border: 0; border-radius: 24px; padding: 24px;
+           background: var(--body); color: var(--text); }
+  dialog::backdrop { background: rgb(0 0 0 / .6); }
+  dialog form { display: grid; gap: 16px; }
+  dialog label { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  dialog .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  dialog .btns button { min-height: 52px; border-radius: 16px; }
+  input { width: 100%; height: 60px; border-radius: 16px; border: 2px solid var(--press); background: var(--bg);
+          padding: 0 16px; font-size: 18px; }
+  .main { min-height: 56px; width: 100%; border-radius: 16px; background: var(--amber); color: #2a1a00; font-weight: 700; }
+  .main:active { background: #ffc978; }
+  #login, #empty { padding: 12vh 0 0; }
+  #login form { display: grid; gap: 12px; margin-top: 24px; }
+  #login label { font-weight: 600; }
+  #pin { font-size: 26px; letter-spacing: .25em; font-variant-numeric: tabular-nums; }
+  #empty .link { width: 100%; margin-top: 8px; }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); max-width: 388px;
+           margin: 0 auto; padding: 14px 18px; border-radius: 16px; background: var(--text); color: var(--bg);
+           font-weight: 600; opacity: 0; transform: translateY(12px); transition: .18s; pointer-events: none; }
+  #toast.show { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" hidden>
+    <h1>Remote Tivi</h1>
+    <p>Nhập mã PIN đang hiện trên máy chạy bộ trung tâm.</p>
+    <form id="loginform">
+      <label for="pin">Mã PIN 6 số</label>
+      <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required>
+      <button class="main">Kết nối</button>
+    </form>
+  </section>
+
+  <section id="empty" hidden>
+    <h1>Chưa có tivi nào</h1>
+    <p>Bật tivi, cho tivi vào cùng mạng, rồi bấm Tìm tivi. Nếu điện thoại hỏi quyền truy cập mạng nội bộ, chọn Cho phép.</p>
+    <button class="main" data-act="scan">Tìm tivi</button>
+    <button class="link" data-act="addip">Nhập địa chỉ IP</button>
+  </section>
+
+  <section id="remote" hidden>
+    <nav id="tabs" aria-label="Chọn tivi"></nav>
+    <div class="head">
+      <div><div id="name"></div><div id="state" role="status"></div></div>
+      <button id="power" aria-label="Nguồn"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 6.8a8 8 0 1 0 11 0"/></svg></button>
+    </div>
+
+    <div class="remote">
+      <div class="pad">
+        <button data-key="up" data-repeat aria-label="Lên"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+        <button data-key="left" data-repeat aria-label="Trái"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+        <button data-key="right" data-repeat aria-label="Phải"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+        <button data-key="down" data-repeat aria-label="Xuống"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button data-key="ok">OK</button>
+      </div>
+      <div class="row">
+        <button data-key="back"><svg viewBox="0 0 24 24"><path d="M9 6 4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3"/></svg><span>Quay lại</span></button>
+        <button data-key="home"><svg viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Trang chủ</span></button>
+        <button data-key="menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>Menu</span></button>
+      </div>
+      <div class="rockers">
+        <div class="rocker">
+          <button data-key="volup" data-repeat aria-label="Tăng âm lượng"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+          <small>Âm lượng</small>
+          <button data-key="voldown" data-repeat aria-label="Giảm âm lượng"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        </div>
+        <div class="mid">
+          <button data-key="mute" aria-label="Tắt tiếng"><svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6l-5 4zM17 10l4 4M21 10l-4 4"/></svg></button>
+          <button data-key="source" aria-label="Nguồn vào (HDMI)"><svg viewBox="0 0 24 24"><path d="M4 8V5h16v14H4v-3M3 12h11M10 8l4 4-4 4"/></svg></button>
+        </div>
+        <div class="rocker">
+          <button data-key="chup" aria-label="Kênh tiếp theo"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+          <small>Kênh</small>
+          <button data-key="chdown" aria-label="Kênh trước"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section"><h2>Ứng dụng</h2><button class="link" id="loadapps">Tải lại</button></div>
+    <div id="apps"></div>
+
+    <div class="tools">
+      <button class="link" data-act="scan">Tìm tivi</button>
+      <button class="link" data-act="addip">Nhập IP</button>
+      <button class="link" data-act="rename">Đổi tên</button>
+      <button class="link" data-act="remove">Gỡ tivi này</button>
+    </div>
+  </section>
+</main>
+<div id="toast" role="alert"></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <label id="asktext" for="askinput"></label>
+    <input id="askinput" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40">
+    <div class="btns"><button type="button" id="askno">Hủy</button><button class="main" value="ok" id="askyes"></button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

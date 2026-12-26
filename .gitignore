@@ -1,0 +1,7 @@
+target/
+node_modules/
+src-tauri/gen/schemas/
+.DS_Store
+# Dữ liệu chạy: có mã PIN và khóa tivi
+hub.json
+tivi.json
