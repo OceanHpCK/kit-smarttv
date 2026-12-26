@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Tivi - Màn hình TV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; color: #fff;
+               font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; text-align: center;
+         background: radial-gradient(circle at 50% 35%, #c91d1d 0%, #8b0f0f 100%);
+         transition: background .35s ease; }
+  body.quiz { background: radial-gradient(circle at 50% 35%, #1e3a8a 0%, #0f172a 100%); }
+  body.ok { background: radial-gradient(circle at 50% 35%, #15803d 0%, #052e16 100%); }
+  body.idle { background: radial-gradient(circle at 50% 35%, #1f2937 0%, #111827 100%); }
+  [hidden] { display: none !important; }
+
+  .wrap { width: min(92vw, 1100px); padding: 3vh 4vw; }
+  .emoji { font-size: clamp(56px, 9vh, 110px); line-height: 1.1; margin-bottom: 2vh; }
+  .badge { display: inline-block; padding: 8px 22px; border-radius: 999px;
+           background: rgb(255 255 255 / .16); font-size: clamp(18px, 2.6vh, 28px);
+           font-weight: 700; letter-spacing: .04em; margin-bottom: 2vh; }
+  h1 { font-size: clamp(36px, 6.2vh, 74px); font-weight: 800; line-height: 1.2; margin-bottom: 1.8vh; }
+  .sub { font-size: clamp(20px, 3.2vh, 36px); color: rgb(255 255 255 / .88); margin-bottom: 3vh; line-height: 1.4; }
+  .clock { font-size: clamp(52px, 10vh, 120px); font-weight: 900; font-variant-numeric: tabular-nums;
+           letter-spacing: .04em; margin: 1.5vh 0 3.5vh; text-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+
+  .btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin-bottom: 2.5vh; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 420px));
+          justify-content: center; gap: 20px; margin: 2.5vh auto; }
+  button { border: 0; border-radius: 18px; padding: 18px 36px; min-width: 210px;
+           font: inherit; font-size: clamp(20px, 3vh, 34px); font-weight: 700;
+           background: #1e294b; color: #fff; cursor: pointer;
+           transition: transform .12s, background .12s, color .12s, box-shadow .12s; }
+  button:focus, button:hover { outline: none; background: #fff; color: #1e294b;
+                               transform: scale(1.06); box-shadow: 0 12px 32px rgb(0 0 0 / .4); }
+  .smallbtn { min-width: 150px; padding: 14px 28px; font-size: clamp(17px, 2.4vh, 26px); opacity: .9; }
+
+  .pinbox { margin-top: 2vh; }
+  .pindots { font-size: clamp(32px, 5vh, 54px); letter-spacing: .35em; font-weight: 800;
+             min-height: 1.3em; margin-bottom: 2vh; }
+  .keypad { display: grid; grid-template-columns: repeat(3, 110px); justify-content: center; gap: 14px; }
+  .keypad button { min-width: 0; padding: 16px 0; font-size: 28px; }
+  .msgbar { margin-top: 2vh; font-size: clamp(18px, 2.6vh, 28px); font-weight: 700; color: #fde047; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <section id="s_lock" hidden>
+    <div class="emoji">😴</div>
+    <h1 id="l_title">Hết giờ xem rồi!</h1>
+    <div id="l_sub" class="sub"></div>
+    <div id="l_clock" class="clock">00:00</div>
+    <div class="btns">
+      <button id="b_off" data-nav="lock">Con nghỉ, tắt tivi</button>
+      <button id="b_parent1" data-nav="lock">Bố mẹ</button>
+    </div>
+  </section>
+
+  <section id="s_quiz" hidden>
+    <div class="emoji">🧠</div>
+    <div id="q_badge" class="badge">Bài tập</div>
+    <h1 id="q_prompt"></h1>
+    <div id="q_opts" class="grid"></div>
+    <div class="btns">
+      <button id="b_parent2" class="smallbtn" data-nav="quiz">Bố mẹ</button>
+    </div>
+  </section>
+
+  <section id="s_ok" hidden>
+    <div class="emoji">🎉</div>
+    <h1>Chính xác!</h1>
+    <div class="sub">Giỏi lắm! Đang quay lại xem tiếp...</div>
+  </section>
+
+  <section id="s_pin" hidden>
+    <div class="emoji">🔒</div>
+    <h1>Nhập mã PIN bố mẹ</h1>
+    <div id="p_dots" class="pindots">______</div>
+    <div id="p_pad" class="keypad"></div>
+    <div id="p_err" class="msgbar"></div>
+  </section>
+
+  <section id="s_idle" hidden>
+    <div class="emoji">📺</div>
+    <h1 id="i_title">Đang được phép xem TV</h1>
+    <div id="i_sub" class="sub"></div>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const tvId = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+const SUBJ = { math: 'Toán', vietnamese: 'Tiếng Việt', english: 'Tiếng Anh', mixed: 'Tổng hợp' };
+const fmt = s => {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(sec).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+let view = null, pinMode = false, pinVal = '', okUntil = 0, lastQuizKey = '', lastScreen = '';
+
+function showScreen(name, cls) {
+  for (const s of ['s_lock', 's_quiz', 's_ok', 's_pin', 's_idle']) $(s).hidden = s !== name;
+  document.body.className = cls || '';
+  if (name !== lastScreen) {
+    lastScreen = name;
+    const first = $(name).querySelector('button');
+    if (first) first.focus();
+  }
+}
+
+async function api(path, body) {
+  const res = await fetch(`/tv-api/${encodeURIComponent(tvId)}/${path}`, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data.error || 'Có lỗi xảy ra';
+  return data;
+}
+
+function render() {
+  if (Date.now() < okUntil) return showScreen('s_ok', 'ok');
+  if (pinMode) {
+    $('p_dots').textContent = '●'.repeat(pinVal.length) + '_'.repeat(Math.max(0, 6 - pinVal.length));
+    return showScreen('s_pin', 'idle');
+  }
+  if (!view) return;
+  const { config: c, state: st } = view;
+  if (st.phase === 'locked') {
+    lastQuizKey = '';
+    $('l_title').textContent = st.message || c.message || 'Hết giờ xem rồi!';
+    $('l_sub').textContent = st.resume_quiz ? `${st.reason} · Hết giờ phạt sẽ làm câu hỏi mới.` : st.reason;
+    $('l_clock').textContent = fmt(st.remaining_secs);
+    showScreen('s_lock', '');
+  } else if (st.phase === 'quiz_pending') {
+    const q = st.question;
+    $('q_badge').textContent = `Bài tập ${SUBJ[q.subject] || ''} · Lớp ${q.grade}`;
+    $('q_prompt').textContent = q.prompt;
+    const key = `${q.subject}|${q.grade}|${q.prompt}|${q.options.join('|')}`;
+    if (key !== lastQuizKey) {
+      lastQuizKey = key;
+      $('q_opts').replaceChildren(...q.options.map((opt, idx) => {
+        const b = document.createElement('button');
+        b.textContent = opt;
+        b.onclick = () => submitAnswer(idx);
+        return b;
+      }));
+    }
+    showScreen('s_quiz', 'quiz');
+  } else if (st.phase === 'watching') {
+    lastQuizKey = '';
+    $('i_title').textContent = `Còn ${fmt(st.remaining_secs)} xem TV`;
+    $('i_sub').textContent = st.next_quiz_secs != null
+      ? `Bài tập tiếp theo sau ${fmt(st.next_quiz_secs)} · Bấm nút Quay lại (Back) trên remote để tiếp tục xem.`
+      : 'Bấm nút Quay lại (Back) trên remote để tiếp tục xem.';
+    showScreen('s_idle', 'idle');
+  } else {
+    lastQuizKey = '';
+    $('i_title').textContent = 'Tivi đã sẵn sàng';
+    $('i_sub').textContent = 'Bấm nút Quay lại (Back) hoặc Home trên remote để xem tiếp.';
+    showScreen('s_idle', 'idle');
+  }
+}
+
+async function submitAnswer(choice) {
+  try {
+    const res = await api('answer', { choice });
+    view = res.view;
+    if (res.correct) { okUntil = Date.now() + 2200; }
+    render();
+  } catch {}
+}
+
+$('b_off').onclick = async () => { try { await api('power_off', {}); } catch {} };
+const openPin = () => { pinMode = true; pinVal = ''; $('p_err').textContent = ''; render(); };
+$('b_parent1').onclick = openPin;
+$('b_parent2').onclick = openPin;
+
+const padKeys = ['1','2','3','4','5','6','7','8','9','Xóa','0','Hủy'];
+$('p_pad').replaceChildren(...padKeys.map(k => {
+  const b = document.createElement('button');
+  b.textContent = k;
+  b.onclick = async () => {
+    $('p_err').textContent = '';
+    if (k === 'Hủy') { pinMode = false; pinVal = ''; return render(); }
+    if (k === 'Xóa') { pinVal = pinVal.slice(0, -1); return render(); }
+    if (pinVal.length < 6) pinVal += k;
+    render();
+    if (pinVal.length === 6) {
+      try {
+        view = await api('unlock', { pin: pinVal });
+        pinMode = false; pinVal = ''; okUntil = Date.now() + 1800;
+        render();
+      } catch (e) {
+        $('p_err').textContent = String(e);
+        pinVal = ''; render();
+      }
+    }
+  };
+  return b;
+}));
+
+// Điều hướng bằng remote TV (mũi tên Lên/Xuống/Trái/Phải + OK)
+document.addEventListener('keydown', e => {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  const active = document.querySelector('section:not([hidden])');
+  if (!active) return;
+  const btns = [...active.querySelectorAll('button:not([hidden])')];
+  if (!btns.length) return;
+  e.preventDefault();
+  const i = btns.indexOf(document.activeElement);
+  if (i < 0) { btns[0].focus(); return; }
+  const cols = active.id === 's_pin' ? 3 : active.id === 's_quiz' ? 2 : btns.length;
+  let next = i;
+  if (e.key === 'ArrowRight') next = (i + 1) % btns.length;
+  else if (e.key === 'ArrowLeft') next = (i - 1 + btns.length) % btns.length;
+  else if (e.key === 'ArrowDown') next = Math.min(btns.length - 1, i + cols);
+  else if (e.key === 'ArrowUp') next = Math.max(0, i - cols);
+  btns[next].focus();
+});
+
+async function poll() {
+  try { view = await api('state'); render(); } catch {}
+}
+setInterval(() => {
+  if (!view || pinMode || Date.now() < okUntil) return;
+  const st = view.state;
+  if ((st.phase === 'locked' || st.phase === 'watching') && st.remaining_secs > 0) {
+    st.remaining_secs--;
+    if (st.phase === 'watching' && st.next_quiz_secs > 0) st.next_quiz_secs--;
+    render();
+  }
+}, 1000);
+setInterval(poll, 2000);
+poll();
+</script>
+</body>
+</html>

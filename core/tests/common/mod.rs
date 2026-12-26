@@ -279,6 +279,21 @@ async fn lg_session(io: impl AsyncRead + AsyncWrite + Unpin, fake: Arc<Fake>, se
                 fake.add(format!("lg mở {}", payload["id"].as_str().unwrap()));
                 send("response", json!({"returnValue": true})).await;
             }
+            (_, "ssap://tv/getExternalInputList") => {
+                let devices = json!([
+                    {"id": "HDMI_1", "label": "HDMI 1"},
+                    {"id": "HDMI_2", "label": "PS5"}
+                ]);
+                send("response", json!({"devices": devices})).await;
+            }
+            (_, "ssap://tv/switchInput") => {
+                fake.add(format!("lg nguồn {}", payload["inputId"].as_str().unwrap()));
+                send("response", json!({"returnValue": true})).await;
+            }
+            (_, "ssap://com.webos.service.ime/insertText") => {
+                fake.add(format!("lg chữ {}", payload["text"].as_str().unwrap()));
+                send("response", json!({"returnValue": true})).await;
+            }
             (_, "ssap://system/turnOff") => {
                 fake.add("lg tắt".into());
                 *fake.lg_power.lock().unwrap() = "Active Standby".into();

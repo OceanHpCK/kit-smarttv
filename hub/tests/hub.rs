@@ -53,6 +53,12 @@ async fn phone_controls_lg_through_hub() {
     assert_eq!(phone.call("launch", json!({"id": id, "app": "netflix"})).await.0, 200);
     assert_eq!(fake.wait(3).await, ["lg hỏi Cho phép", "lg VOLUMEUP", "lg mở netflix"]);
     assert_eq!(phone.call("apps", json!({"id": id})).await.1[0]["name"], "YouTube");
+    assert_eq!(phone.call("inputs", json!({"id": id})).await.1[0]["name"], "HDMI 1");
+    assert_eq!(phone.call("switch_input", json!({"id": id, "input": "HDMI_2"})).await.0, 200);
+    assert_eq!(phone.call("send_text", json!({"id": id, "text": "hello"})).await.0, 200);
+    assert_eq!(phone.call("reset", json!({})).await.0, 200);
+    assert_eq!(phone.call("add_app", json!({"id": id, "app": "demo.app", "name": "Demo"})).await.0, 200);
+    assert_eq!(phone.call("remove_app", json!({"id": id, "app": "demo.app"})).await.0, 200);
     let (code, body) = phone.call("key", json!({"id": id, "key": "xyz"})).await;
     assert_eq!((code, body["error"].as_str()), (400, Some("Tivi này không có phím đó.")));
     assert_eq!(phone.call("khong-co", json!({})).await.0, 404);
@@ -61,9 +67,16 @@ async fn phone_controls_lg_through_hub() {
     assert!(!phone.call("list", json!({})).await.1.to_string().contains("khoa1"));
     assert!(!std::fs::read_to_string(dir.join("hub.json")).unwrap().contains(&phone.token));
 
-    // Khởi động lại vẫn còn đăng nhập; đổi PIN thì đăng xuất
+    // Khởi động lại vẫn còn đăng nhập; đăng xuất chỉ gỡ phiên hiện tại; đổi PIN thì đăng xuất tất cả
     let again = Hub::open(&dir, Remote::with_ports(dir.join("tivi.json"), NONE).unwrap()).unwrap();
     assert_eq!(again.pin(), hub.pin());
+    assert_eq!(phone.call("logout", json!({})).await.0, 200);
+    assert_eq!(phone.call("list", json!({})).await.0, 401);
+
+    let (code, token2) = phone.call("login", json!({"pin": hub.pin()})).await;
+    assert_eq!(code, 200);
+    phone.token = token2.as_str().unwrap().into();
+    assert_eq!(phone.call("list", json!({})).await.0, 200);
     hub.reset_pin().unwrap();
     assert_eq!(phone.call("list", json!({})).await.0, 401);
 }

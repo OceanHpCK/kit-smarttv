@@ -29,6 +29,10 @@ pub const KEYS: &[(&str, &str)] = &[
     ("chup", "KEY_CHUP"),
     ("chdown", "KEY_CHDOWN"),
     ("source", "KEY_SOURCE"),
+    ("rewind", "KEY_REWIND"),
+    ("play", "KEY_PLAY"),
+    ("pause", "KEY_PAUSE"),
+    ("ff", "KEY_FF"),
 ];
 
 /// Firmware mới không trả danh sách ứng dụng, nên hỏi từng mã đã biết.
@@ -54,10 +58,18 @@ fn rest(ip: Ipv4Addr, ports: Ports, path: &str) -> String {
 async fn read_device(http: &Client, ip: Ipv4Addr, ports: Ports) -> Option<Device> {
     let body = net::json(http.get(rest(ip, ports, "")).timeout(Duration::from_secs(2))).await?;
     let text = |k: &str| body["device"][k].as_str().map(str::to_owned);
+    let mut macs = Vec::new();
+    for k in ["ethMac", "wifiMac"] {
+        if let Some(m) = text(k).as_deref().and_then(net::norm_mac) {
+            if !macs.contains(&m) {
+                macs.push(m);
+            }
+        }
+    }
     Some(Device {
         uid: text("duid").filter(|s| !s.is_empty())?,
         name: text("name").or_else(|| text("modelName")).unwrap_or_default(),
-        mac: text("wifiMac").as_deref().and_then(net::norm_mac),
+        mac: (!macs.is_empty()).then(|| macs.join(",")),
         power: text("PowerState"),
     })
 }
@@ -78,6 +90,7 @@ pub async fn probe(http: &Client, ip: Ipv4Addr, ports: Ports) -> Option<Tv> {
         mac: d.mac,
         token: None,
         ports,
+        extra_apps: Vec::new(),
     })
 }
 
@@ -94,8 +107,13 @@ pub async fn apps(http: &Client, tv: &Tv) -> Result<Vec<App>> {
         .collect())
 }
 
+pub fn is_app_id(id: &str) -> bool {
+    (1..=100).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
 pub async fn launch(http: &Client, tv: &Tv, app: &str) -> Result<()> {
-    if !KNOWN_APPS.iter().any(|(id, _)| *id == app) {
+    let known = KNOWN_APPS.iter().any(|(id, _)| *id == app) || tv.extra_apps.iter().any(|a| a.id == app);
+    if !known || !is_app_id(app) {
         return Err("Không biết ứng dụng này.".into());
     }
     device(http, tv).await.ok_or(NOT_FOUND)?;
@@ -131,6 +149,22 @@ pub async fn open(http: &Client, tv: &Tv) -> Result<Opened> {
 pub async fn key(conn: &mut Conn, code: &str) -> std::result::Result<(), Fail> {
     let body = json!({"method": "ms.remote.control", "params": {
         "Cmd": "Click", "DataOfCmd": code, "Option": "false", "TypeOfRemote": "SendRemoteKey"}});
+    conn.main.send(body.to_string()).await.then_some(()).ok_or(Fail::Lost)
+}
+
+pub async fn open_url(conn: &mut Conn, url: &str) -> std::result::Result<(), Fail> {
+    let body = json!({
+        "method": "ms.channel.emit",
+        "params": {
+            "event": "ed.apps.launch",
+            "to": "host",
+            "data": {
+                "appId": "org.tizen.browser",
+                "action_type": "NATIVE_LAUNCH",
+                "metaTag": url
+            }
+        }
+    });
     conn.main.send(body.to_string()).await.then_some(()).ok_or(Fail::Lost)
 }
 

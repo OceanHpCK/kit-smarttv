@@ -115,6 +115,7 @@ pub async fn probe(http: &Client, ip: Ipv4Addr, ports: Ports) -> Option<Tv> {
         mac,
         token: None,
         ports,
+        extra_apps: Vec::new(),
     })
 }
 

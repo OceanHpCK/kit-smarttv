@@ -24,6 +24,10 @@ pub const KEYS: &[(&str, &str)] = &[
     ("mute", "MUTE"),
     ("chup", "CHANNELUP"),
     ("chdown", "CHANNELDOWN"),
+    ("rewind", "REWIND"),
+    ("play", "PLAY"),
+    ("pause", "PAUSE"),
+    ("ff", "FASTFORWARD"),
 ];
 
 /// Tivi muốn hỏi người dùng nhưng nơi gọi không cho phép hỏi.
@@ -94,6 +98,7 @@ pub async fn probe(ip: Ipv4Addr, ports: Ports) -> Option<Tv> {
         mac: None,
         token: None,
         ports,
+        extra_apps: Vec::new(),
     })
 }
 
@@ -178,6 +183,22 @@ pub async fn run(conn: &mut Conn, tv: &Tv, op: Op<'_>) -> std::result::Result<Va
         }
         Op::Apps => request(conn, "com.webos.applicationManager/listLaunchPoints", json!({})).await,
         Op::Launch(app) => request(conn, "com.webos.applicationManager/launch", json!({"id": app})).await,
+        Op::Inputs => request(conn, "tv/getExternalInputList", json!({})).await,
+        Op::SwitchInput(id) => request(conn, "tv/switchInput", json!({"inputId": id})).await,
+        Op::Text(text) => request(conn, "com.webos.service.ime/insertText", json!({"text": text, "replace": 0})).await,
+        Op::Toast(msg) => request(conn, "system.notifications/createToast", json!({"message": msg})).await,
+        Op::OpenUrl(url) => match request(conn, "system.launcher/open", json!({"target": url})).await {
+            Ok(v) => Ok(v),
+            Err(Fail::Refused(_)) => {
+                request(
+                    conn,
+                    "com.webos.applicationManager/launch",
+                    json!({"id": "com.webos.app.browser", "params": {"target": url}}),
+                )
+                .await
+            }
+            Err(lost) => Err(lost),
+        },
     }
 }
 
@@ -216,6 +237,18 @@ pub fn read_apps(body: &Value) -> Vec<App> {
         let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else { continue };
         if !out.iter().any(|a| a.id == id) {
             let name = row["title"].as_str().and_then(clean_name).unwrap_or_else(|| id.into());
+            out.push(App { id: id.into(), name });
+        }
+    }
+    out
+}
+
+pub fn read_inputs(body: &Value) -> Vec<App> {
+    let mut out: Vec<App> = Vec::new();
+    for row in body["devices"].as_array().into_iter().flatten() {
+        let Some(id) = row["id"].as_str().filter(|s| !s.is_empty()) else { continue };
+        if !out.iter().any(|a| a.id == id) {
+            let name = row["label"].as_str().and_then(clean_name).unwrap_or_else(|| id.into());
             out.push(App { id: id.into(), name });
         }
     }

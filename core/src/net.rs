@@ -81,6 +81,39 @@ pub async fn wake_on_lan(macs: Option<&str>, ip: Ipv4Addr) -> Result<()> {
     sent.then_some(()).ok_or_else(|| "Máy này không cho gửi tín hiệu bật tivi. Hãy bật bằng remote.".into())
 }
 
+/// Tìm nhanh IP thiết bị trả lời SSDP (M-SEARCH) trong mạng nội bộ.
+/// Không bao giờ trả lỗi: nếu mạng chặn multicast thì trả về danh sách rỗng để vẫn quét /24.
+pub async fn ssdp_discover() -> Vec<Ipv4Addr> {
+    const MSG: &[u8] = b"M-SEARCH * HTTP/1.1\r\n\
+HOST: 239.255.255.250:1900\r\n\
+MAN: \"ssdp:discover\"\r\n\
+MX: 1\r\n\
+ST: ssdp:all\r\n\r\n";
+    let Ok(sock) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await else {
+        return Vec::new();
+    };
+    let dest = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
+    if sock.send_to(MSG, dest).await.is_err() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut buf = [0u8; 2048];
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
+    loop {
+        match tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await {
+            Ok(Ok((_, SocketAddr::V4(addr)))) => {
+                let ip = *addr.ip();
+                if (ip.is_private() || ip.is_link_local()) && !found.contains(&ip) {
+                    found.push(ip);
+                }
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

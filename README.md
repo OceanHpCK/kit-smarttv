@@ -1,64 +1,102 @@
-# Remote Tivi (Tauri + Rust)
+# Remote Tivi (Kit-SmartTV)
 
-App điện thoại điều khiển tivi Samsung, LG và Xiaomi/Redmi, nối thẳng vào tivi qua Wi-Fi, **không cần máy chủ**.
-**Hướng chính hiện nay là bộ trung tâm trong `hub/`** (chạy trên điện thoại Android hoặc mini PC, iPhone dùng trình duyệt),
-xem [hub/README.md](hub/README.md). App Tauri và bộ trung tâm dùng chung `core/` và `ui/`.
+Hệ thống điều khiển tivi **Samsung (Tizen)**, **LG (webOS)** và **Xiaomi/Redmi (MIUI TV / PatchWall)** qua Wi-Fi/LAN nội bộ — tích hợp **hẹn giờ xem TV, khóa đếm ngược và thử thách giải bài tập (Lớp 1–5)** hiển thị toàn màn hình cho trẻ nhỏ.
 
-| Phần | Vai trò |
+Hướng triển khai chính là bộ trung tâm **`hub/`** (`remote-tivi-hub`): một file chạy Rust duy nhất bật 24/24 trên mini PC Linux, container Debian/Droidspaces, Windows hoặc điện thoại Android (Termux). Điện thoại iPhone/Android chỉ cần mở trình duyệt web (có thể thêm ra màn hình chính như app PWA).
+
+---
+
+## Kiến trúc dự án
+
+| Thành phần | Vai trò |
 |---|---|
-| `core/` | Lõi Rust: `samsung.rs` (REST 8001, WSS 8002), `lg.rs` (WSS 3001 hoặc WS 3000), `xiaomi.rs` (HTTP 6095), `ws.rs` (WebSocket dùng chung), `net.rs` (dò cổng, Wake-on-LAN), `lib.rs` (danh sách tivi) |
-| `core/tests/` | Bài kiểm tra với tivi giả lập |
-| `hub/` | Bộ trung tâm 24/24, phục vụ `ui/` cho trình duyệt |
-| `src-tauri/` | Vỏ Tauri, mỗi lệnh gọi thẳng vào lõi |
-| `ui/` | Giao diện, HTML và JS thuần, không cần bước build |
+| `core/` | Lõi Rust `tivi-core`: `samsung.rs` (REST 8001, WSS 8002), `lg.rs` (SSAP WSS 3001 / WS 3000), `xiaomi.rs` (HTTP 6095), `ws.rs` (WebSocket TLS tự ký), `net.rs` (HTTP, SSDP, dò cổng, Wake-on-LAN), `lib.rs` (quản lý TV & kết nối). |
+| `hub/` | Bộ trung tâm Axum 24/24: phục vụ giao diện web `ui/`, xác thực PIN 6 số, và động cơ hẹn giờ + khóa + sinh bài tập (`guard.rs`). Xem thêm [hub/README.md](hub/README.md). |
+| `ui/` | Giao diện HTML/JS thuần (không cần bước build): `index.html` + `app.js` cho điện thoại phụ huynh, `tv.html` cho màn hình khóa & bài tập toàn màn hình trên TV. |
+| `src-tauri/` | Vỏ app Tauri v2 dùng chung `core/` và `ui/`. |
+| `.github/workflows/ci.yml` | GitHub Actions tự kiểm tra `cargo fmt`, `node --check`, `cargo test` và biên dịch chéo `remote-tivi-hub` cho Android/Linux/Windows. |
 
-## Chạy trên Mac
+---
 
-    npm install
-    npx tauri dev                   # chạy thử
-    npx tauri build                 # ra target/release/bundle/macos/Remote Tivi.app
-    cargo test -p tivi-core         # kiểm tra lõi
+## Tính năng chính
 
-Thử giao diện khi không có tivi (mở hai cửa sổ lệnh):
+### 1. Điều khiển Smart TV qua mạng nội bộ
+- **Đa hãng TV**: Samsung Tizen, LG webOS (cả đời mới WSS 3001 và đời cũ WS 3000), Xiaomi/Redmi (MIUI TV / PatchWall cổng 6095).
+- **Đầy đủ phím cơ bản & media**: D-pad, OK, Quay lại, Trang chủ, Menu, Âm lượng, Kênh, Tắt tiếng, Nguồn vào, cùng cụm media (`Tua lại`, `Phát`, `Tạm dừng`, `Tua tới`).
+- **Tiện ích mở rộng**:
+  - **LG webOS**: đọc & chuyển trực tiếp nguồn vào HDMI (`inputs` / `switch_input`), nhập văn bản từ xa (`send_text`), gửi thông báo nổi lên màn hình TV (`notify`).
+  - **Samsung & mọi hãng**: tự thêm ứng dụng thủ công theo mã app (`add_app` / `remove_app`), lấy cả `ethMac` và `wifiMac` cho Wake-on-LAN.
+- **Tìm TV linh hoạt**: kết hợp **SSDP multicast** với quét dải `/24`, kèm chế độ **Nhập IP** thủ công (hữu ích khi chạy trong container NAT hoặc khác dải mạng).
 
-    cargo run -p tivi-core --example tivi_gia -- /tmp/tivi-thu.json
-    REMOTE_TIVI_FILE=/tmp/tivi-thu.json cargo run -p remote-tivi
+### 2. Hẹn giờ xem TV, Khóa đếm ngược & Giải bài tập
+- **Hẹn giờ xem TV**: tùy chỉnh thời gian xem (ví dụ 15 phút), thời gian khóa sau khi hết giờ (ví dụ 15 phút) và nội dung thông báo phụ huynh tự ghi.
+- **3 chế độ thực thi khi khóa / hỏi bài**:
+  1. **Hiện màn hình khóa & bài tập trên TV** *(mặc định)*: tự mở trình duyệt tích hợp của TV tới `/tv/<id>` (LG webOS `system.launcher/open`, Samsung Tizen `ed.apps.launch`), tự đẩy lại màn hình khóa sau mỗi 15 giây nếu bé thoát ra.
+  2. **Tắt TV**: tự tắt nguồn nếu TV đang bật và kiểm tra lại mỗi 15 giây.
+  3. **Tạm dừng & tắt tiếng**: gửi lệnh `pause` + `mute`.
+- **Màn hình TV toàn màn hình (`/tv/<id>`)**:
+  - Giao diện nền đỏ lớn khi hết giờ (`😴`, thông báo, đồng hồ đếm ngược, nút **Con nghỉ, tắt tivi** và **Bố mẹ**).
+  - Giao diện nền xanh đậm khi làm bài tập (`🧠`, câu hỏi lớn + 4 nút đáp án lưới 2×2), điều khiển trực tiếp bằng **phím mũi tên + OK trên remote TV thật**.
+  - Bàn phím số 6 ký tự ngay trên TV để phụ huynh nhập PIN mở khóa bất cứ lúc nào.
+- **Ngân hàng & bộ sinh bài tập (Lớp 1 → Lớp 5)**:
+  - **Toán**: sinh phép tính ngẫu nhiên phù hợp chương trình từng lớp (cộng/trừ, nhân/chia, trung bình cộng, đổi đơn vị, phần trăm, vận tốc, diện tích...).
+  - **Tiếng Việt**: chính tả, từ đồng nghĩa/trái nghĩa, từ loại, thành ngữ/tục ngữ.
+  - **Tiếng Anh**: từ vựng, ngữ pháp cơ bản theo từng lớp.
+  - **Tổng hợp**: trộn ngẫu nhiên cả 3 môn.
+  - Chu kỳ hỏi tùy chỉnh (mặc định mỗi 5 phút); trả lời đúng được xem tiếp phần thời gian còn lại, trả lời sai bị khóa phạt thêm thời gian (mặc định 1 phút) rồi ra câu mới.
 
-## Android (chưa thử)
+### 3. Bảo mật bộ trung tâm (`hub/`)
+- Mã PIN 6 số sinh ngẫu nhiên, lưu phiên bằng băm SHA-256 (không lưu token gốc), so sánh mã băm theo thời gian hằng (`constant-time`).
+- Khóa tạm 1 phút sau 5 lần nhập sai PIN trên cùng IP, giới hạn tối đa 256 IP trong bảng theo dõi.
+- Hỗ trợ nút **Đăng xuất** trên trình duyệt (chỉ hủy phiên hiện tại) và cờ `--doi-pin` (đổi PIN mới và đăng xuất mọi thiết bị).
+- File dữ liệu (`tivi.json`, `hub.json`, `guard.json`) được ghi an toàn qua file tạm với quyền `0600` (chỉ chủ máy đọc được).
 
-1. Cài Android Studio. Trong SDK Manager chọn thêm: SDK Platform, Build-Tools, Command-line Tools, **NDK (Side by side)**.
-2. Đặt biến môi trường trong `~/.zshrc`, rồi mở cửa sổ lệnh mới:
+---
 
-       export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-       export ANDROID_HOME="$HOME/Library/Android/sdk"
-       export NDK_HOME="$ANDROID_HOME/ndk/$(ls -1 $ANDROID_HOME/ndk | tail -1)"
+## Cài đặt & Chạy thử
 
-3. Thêm đích biên dịch và tạo dự án Android:
+### 1. Chạy bộ trung tâm (`remote-tivi-hub`)
+```bash
+cargo run -p remote-tivi-hub -- --cong 8770 --dia-chi http://<IP-LAN-MAY-CHU>:8770
+```
+Các tùy chọn dòng lệnh:
+- `--cong <số>`: cổng HTTP (mặc định `8770`).
+- `--dia-chi <url>`: địa chỉ công khai trong LAN để TV mở `/tv/<id>` (bắt buộc truyền IP LAN thật của host nếu chạy trong container NAT).
+- `--du-lieu <thư mục>`: nơi lưu `tivi.json`, `hub.json`, `guard.json` (mặc định `~/.remote-tivi`).
+- `--doi-pin`: tạo mã PIN mới và đăng xuất mọi thiết bị.
 
-       rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-       npx tauri android init
+### 2. Kiểm thử
+```bash
+cargo fmt --check
+node --check ui/app.js
+cargo test -p tivi-core -p remote-tivi-hub
+```
 
-4. Bật Gỡ lỗi USB trên điện thoại, cắm cáp, chạy `npx tauri android dev`.
-5. Tạo APK: `npx tauri android build --apk`. APK phải được ký trước khi cài: https://v2.tauri.app/distribute/sign/android/
+Chạy thử giao diện với tivi giả lập (mở 2 terminal):
+```bash
+cargo run -p tivi-core --example tivi_gia -- /tmp/tivi-thu.json
+REMOTE_TIVI_FILE=/tmp/tivi-thu.json cargo run -p remote-tivi
+```
 
-## iPhone (chưa thử)
+### 3. Dựng file chạy đa nền tảng (`hub/ban-chay/`)
+Cần Docker:
+```bash
+./hub/dung-ban-chay.sh
+```
+Hoặc push tag `v*` lên GitHub để workflow `.github/workflows/ci.yml` tự build và tải artifact (`remote-tivi-hub-android`, `remote-tivi-hub-linux`, `remote-tivi-hub.exe`).
 
-1. Cài Xcode đầy đủ từ App Store, mở một lần, rồi chạy `sudo xcode-select -s /Applications/Xcode.app`.
-2. Đăng nhập Apple ID trong Xcode, cài CocoaPods (`brew install cocoapods`).
-3. Thêm đích biên dịch và tạo dự án iOS:
+### 4. Chạy bản app Tauri (macOS / Android / iOS)
+```bash
+npm install
+npx tauri dev       # chạy thử trên máy
+npx tauri build     # đóng gói ứng dụng
+```
 
-       rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-       npx tauri ios init
+---
 
-4. `npx tauri ios dev --open`, chọn Team trong mục Signing, rồi chạy lên iPhone đang cắm cáp.
-
-`Info.ios.plist` đã có câu xin quyền mạng nội bộ. Bật tivi từ xa (Wake-on-LAN) trên iPhone cần thêm quyền
-`com.apple.developer.networking.multicast` do Apple duyệt; các tính năng khác không cần.
-
-## Lưu ý
-
-- Chưa thử với tivi thật. Samsung sẽ hỏi Cho phép lần đầu với tên "Remote Tivi".
-- Danh sách tivi và token Samsung lưu ở thư mục dữ liệu của app (`tivi.json`), chỉ chủ máy đọc được.
-- Redmi: chỉ bản MIUI TV/PatchWall (nội địa Trung Quốc). Bản Google TV cần giao thức khác.
-- Dò tivi chỉ quét dải /24 của điện thoại; tivi ở dải khác thì dùng Nhập IP.
-- Thêm hãng mới: viết một file như `core/src/lg.rs`, thêm vào `Brand` và các chỗ `match tv.brand` trong `lib.rs`.
+## Lưu ý khi sử dụng với TV thật
+- **Không cần cài thêm app trên TV**. Chỉ cần nối TV cùng mạng Wi-Fi/LAN với máy chạy `remote-tivi-hub`.
+- **Samsung (Tizen)**: lần đầu bấm phím, chọn **Cho phép (Allow)** cho *"Remote Tivi"* trên TV. Một số dòng Samsung 2022+ có thể bỏ qua tham số URL khi mở trình duyệt; khi đó hãy chọn chế độ **Tắt TV** trong Cài đặt hẹn giờ.
+- **LG (webOS)**: lần đầu bấm phím, chọn **Cho phép** trên TV. Hỗ trợ tốt cả mở URL toàn màn hình (`/tv/<id>`), thông báo nổi (`createToast`), đổi nguồn HDMI và nhập chữ.
+- **Xiaomi / Redmi**: chỉ hỗ trợ bản **MIUI TV / PatchWall** (nội địa, cổng `6095`); bản Android TV / Google TV quốc tế cần giao thức khác.
+- **Chạy trong container NAT** (ví dụ Droidspaces): mở port-forward `8770:8770/tcp`, truyền `--dia-chi http://<IP-LAN-HOST>:8770`, và thêm TV bằng nút **Nhập IP** thay vì quét tự động `/24`.

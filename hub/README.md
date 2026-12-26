@@ -73,4 +73,5 @@ Có tường lửa thì mở cổng, ví dụ `sudo ufw allow 8770/tcp`.
 - 25 bài kiểm tra với tivi giả lập, trên macOS và Linux. **Chưa thử với tivi thật, Termux thật hay Windows thật.**
 - LG: ghép nối không kèm chữ ký thử nghiệm mà nhiều thư viện dùng, vì webOS 26 từ chối (home-assistant/core 172703).
   Nếu tivi LG đời cũ không nhận kiểu ghép nối này thì cần xem lại `core/src/lg.rs`.
-- LG chưa có phím chọn nguồn vào HDMI. Bật LG từ xa cần bật mục "Bật TV bằng Wi-Fi/LAN" trong cài đặt tivi.
+- LG chưa có fallback ghép nối nếu webOS đời cũ từ chối manifest không kèm chữ ký. Đã bổ sung chọn nguồn vào HDMI, nhập chữ và phím media (`rewind`, `play`, `pause`, `ff`). Bật LG từ xa cần bật mục "Bật TV bằng Wi-Fi/LAN" trong cài đặt tivi.
+- Trình duyệt có nút **Đăng xuất** để hủy phiên hiện tại trên bộ trung tâm. So sánh mã PIN/phiên dùng `constant_time` của `ring` và giới hạn số IP lưu trong bảng khóa tạm thời.

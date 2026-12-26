@@ -76,11 +76,46 @@
   .mid { display: grid; gap: 12px; margin: auto; }
   .mid button { width: 64px; height: 64px; border-radius: 50%; }
 
-  .section { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 8px; min-height: 44px; }
+  .section { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin: 24px 0 8px; min-height: 44px; }
+  .section h2 { margin-right: auto; }
   .link { background: none; color: var(--amber); min-height: 44px; padding: 0 8px; border-radius: 10px; }
-  #apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
-  #apps button { min-height: 56px; border-radius: 16px; padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  #apps, #inputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 10px; }
+  #apps button, #inputs button { min-height: 56px; border-radius: 16px; padding: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .media { margin: 16px 0 0; }
+  .media button { min-height: 52px; }
   .tools { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 24px -8px 0; }
+
+  #guardbar { display: flex; align-items: center; gap: 8px; background: var(--body); border-radius: 20px;
+              padding: 12px 14px; margin-bottom: 16px; }
+  #guardbar .ginfo { flex: 1; min-width: 0; font-size: 14px; }
+  #guardbar .ginfo b { display: block; color: var(--amber); font-variant-numeric: tabular-nums; }
+  #guardbar .ginfo small { color: var(--dim); }
+  #guardbar button { min-height: 40px; padding: 0 12px; border-radius: 12px; font-size: 14px; flex: none; }
+  #guardbar .gstart { background: var(--amber); color: #2a1a00; font-weight: 700; }
+
+  .gate { position: fixed; inset: 0; z-index: 999; background: var(--bg);
+          display: flex; flex-direction: column; justify-content: center; align-items: center;
+          padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+          overflow-y: auto; text-align: center; }
+  .gate-inner { width: min(440px, 100%); background: var(--body); border: 2px solid var(--amber);
+                border-radius: 32px; padding: 32px 24px; box-shadow: 0 24px 64px rgb(0 0 0 / .6); }
+  .gate h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .08em; color: var(--amber); margin-bottom: 12px; }
+  .gate .msg { font-size: 24px; font-weight: 700; color: var(--text); margin: 10px 0 16px; line-height: 1.4; }
+  .gate .clock { font-size: 64px; font-weight: 800; color: var(--red); font-variant-numeric: tabular-nums; margin: 12px 0 18px; }
+  .gate .sub { font-size: 15px; color: var(--dim); margin-bottom: 20px; }
+  .qopts { display: grid; gap: 12px; margin: 20px 0; }
+  .qopts button { min-height: 58px; border-radius: 18px; padding: 12px 16px; font-size: 18px; font-weight: 700; }
+  #toast { z-index: 1100; }
+
+  .gfield { display: grid; gap: 6px; }
+  .gfield label { font-size: 14px; font-weight: 600; color: var(--dim); }
+  .grow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  select, textarea { width: 100%; border-radius: 14px; border: 2px solid var(--press); background: var(--bg);
+                     color: var(--text); font: inherit; padding: 10px 12px; }
+  textarea { min-height: 68px; resize: vertical; }
+  .gcheck { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .gcheck input { width: 22px; height: 22px; margin: 0; accent-color: var(--amber); }
+  #guarddlg input[type=number] { height: 46px; font-size: 16px; }
 
   dialog { width: min(360px, calc(100vw - 32px)); border: 0; border-radius: 24px; padding: 24px;
            background: var(--body); color: var(--text); }
@@ -131,6 +166,32 @@
       <button id="power" aria-label="Nguồn"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 6.8a8 8 0 1 0 11 0"/></svg></button>
     </div>
 
+    <div id="guardbar" hidden>
+      <div class="ginfo"><b id="gstatus">Hẹn giờ xem TV</b><small id="gsub">Chưa bật</small></div>
+      <button id="gbtn" class="gstart">Bắt đầu</button>
+      <button id="gquiznow" hidden>Bài tập</button>
+      <button id="gcfg">Cài đặt</button>
+    </div>
+
+    <div id="lockcard" class="gate" hidden>
+      <div class="gate-inner">
+        <h2>Tivi đang bị khóa</h2>
+        <div id="lockmsg" class="msg"></div>
+        <div id="lockclock" class="clock">00:00</div>
+        <div id="lockreason" class="sub"></div>
+        <button class="link" id="lockunlock">Mở khóa (PIN phụ huynh)</button>
+      </div>
+    </div>
+
+    <div id="quizcard" class="gate" hidden>
+      <div class="gate-inner">
+        <h2 id="quizmeta">Bài tập</h2>
+        <div id="quizprompt" class="msg"></div>
+        <div id="quizopts" class="qopts"></div>
+        <button class="link" id="quizunlock">Bỏ qua (PIN phụ huynh)</button>
+      </div>
+    </div>
+
     <div class="remote">
       <div class="pad">
         <button data-key="up" data-repeat aria-label="Lên"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
@@ -160,16 +221,29 @@
           <button data-key="chdown" aria-label="Kênh trước"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
       </div>
+      <div class="row media">
+        <button data-key="rewind" aria-label="Tua lại"><svg viewBox="0 0 24 24"><path d="m11 19-9-7 9-7v14zM22 19l-9-7 9-7v14z"/></svg></button>
+        <button data-key="play" aria-label="Phát"><svg viewBox="0 0 24 24"><path d="m7 4 13 8-13 8V4z"/></svg></button>
+        <button data-key="pause" aria-label="Tạm dừng"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+        <button data-key="ff" aria-label="Tua tới"><svg viewBox="0 0 24 24"><path d="m13 19 9-7-9-7v14zM2 19l9-7-9-7v14z"/></svg></button>
+      </div>
     </div>
 
-    <div class="section"><h2>Ứng dụng</h2><button class="link" id="loadapps">Tải lại</button></div>
+    <div id="inputsbox" hidden>
+      <div class="section"><h2>Nguồn vào</h2><button class="link" id="loadinputs">Tải lại</button></div>
+      <div id="inputs"></div>
+    </div>
+
+    <div class="section"><h2>Ứng dụng</h2><button class="link" data-act="addapp">Thêm</button><button class="link" id="loadapps">Tải lại</button></div>
     <div id="apps"></div>
 
     <div class="tools">
       <button class="link" data-act="scan">Tìm tivi</button>
       <button class="link" data-act="addip">Nhập IP</button>
+      <button class="link" id="textbtn" data-act="sendtext" hidden>Nhập chữ</button>
       <button class="link" data-act="rename">Đổi tên</button>
       <button class="link" data-act="remove">Gỡ tivi này</button>
+      <button class="link" id="logoutbtn" data-act="logout" hidden>Đăng xuất</button>
     </div>
   </section>
 </main>
@@ -180,6 +254,57 @@
     <label id="asktext" for="askinput"></label>
     <input id="askinput" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40">
     <div class="btns"><button type="button" id="askno">Hủy</button><button class="main" value="ok" id="askyes"></button></div>
+  </form>
+</dialog>
+
+<dialog id="guarddlg">
+  <form id="guardform" method="dialog">
+    <label style="font-size:18px;font-weight:700">Hẹn giờ &amp; Bài tập</label>
+    <div class="grow">
+      <div class="gfield"><label for="gwatch">Xem (phút)</label><input id="gwatch" type="number" min="1" max="480" required></div>
+      <div class="gfield"><label for="glock">Khóa (phút)</label><input id="glock" type="number" min="1" max="480" required></div>
+    </div>
+    <div class="gfield">
+      <label for="gmsg">Nội dung thông báo khi hết giờ</label>
+      <textarea id="gmsg" maxlength="160" placeholder="Hết giờ xem tivi rồi! Hãy nghỉ ngơi nhé."></textarea>
+    </div>
+    <div class="gfield">
+      <label for="gmode">Khi khóa / hỏi bài thì làm gì với TV</label>
+      <select id="gmode">
+        <option value="tv_screen">Hiện màn hình khóa &amp; bài tập trên TV</option>
+        <option value="power_off">Tắt TV</option>
+        <option value="pause">Tạm dừng &amp; tắt tiếng</option>
+      </select>
+    </div>
+    <label class="gcheck"><input id="gquiz" type="checkbox"> Hỏi bài tập định kỳ khi đang xem</label>
+    <div id="gquizbox" style="display:grid;gap:12px">
+      <div class="grow">
+        <div class="gfield"><label for="gint">Mỗi (phút) hỏi 1 câu</label><input id="gint" type="number" min="1" max="120"></div>
+        <div class="gfield"><label for="gpen">Sai khóa thêm (phút)</label><input id="gpen" type="number" min="1" max="60"></div>
+      </div>
+      <div class="grow">
+        <div class="gfield">
+          <label for="ggrade">Chọn lớp</label>
+          <select id="ggrade">
+            <option value="1">Lớp 1</option>
+            <option value="2">Lớp 2</option>
+            <option value="3">Lớp 3</option>
+            <option value="4">Lớp 4</option>
+            <option value="5">Lớp 5</option>
+          </select>
+        </div>
+        <div class="gfield">
+          <label for="gsubj">Môn học</label>
+          <select id="gsubj">
+            <option value="math">Toán</option>
+            <option value="vietnamese">Tiếng Việt</option>
+            <option value="english">Tiếng Anh</option>
+            <option value="mixed">Tổng hợp</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="btns"><button type="button" id="gcancel">Hủy</button><button class="main" value="ok">Lưu</button></div>
   </form>
 </dialog>
 <script src="app.js"></script>

@@ -101,8 +101,23 @@ async fn samsung_apps_and_power() {
     assert_eq!(names, ["YouTube", "Netflix"]);
     remote.launch(&id, "111299001912").await.unwrap();
     assert!(remote.launch(&id, "../x").await.is_err());
+    remote.add_app(&id, "custom.tv.app", "My App").unwrap();
+    assert!(remote.add_app(&id, "bad&id", "Bad").is_err());
+    remote.launch(&id, "custom.tv.app").await.unwrap();
+    remote.key(&id, "play").await.unwrap();
+    remote.remove_app(&id, "custom.tv.app").unwrap();
+    assert!(remote.launch(&id, "custom.tv.app").await.is_err());
     remote.power(&id).await.unwrap();
-    assert_eq!(fake.wait(3).await, ["samsung mở 111299001912", "samsung kết nối, token không", "samsung KEY_POWER"]);
+    assert_eq!(
+        fake.wait(5).await,
+        [
+            "samsung mở 111299001912",
+            "samsung mở custom.tv.app",
+            "samsung kết nối, token không",
+            "samsung KEY_PLAY",
+            "samsung KEY_POWER"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -197,8 +212,16 @@ async fn lg_apps_and_power() {
     remote.launch(&id, "netflix").await.unwrap();
     let names: Vec<_> = remote.apps(&id).await.unwrap().into_iter().map(|a| a.name).collect();
     assert_eq!(names, ["YouTube", "Netflix"]);
+    let inputs: Vec<_> = remote.inputs(&id).await.unwrap().into_iter().map(|a| a.name).collect();
+    assert_eq!(inputs, ["HDMI 1", "PS5"]);
+    remote.switch_input(&id, "HDMI_2").await.unwrap();
+    remote.send_text(&id, "phim hay").await.unwrap();
+    assert!(remote.send_text(&id, "").await.is_err());
     assert_eq!(remote.power(&id).await.unwrap(), "Đã gửi lệnh nguồn");
-    assert_eq!(fake.wait(3).await, ["lg hỏi Cho phép", "lg mở netflix", "lg tắt"]);
+    assert_eq!(
+        fake.wait(5).await,
+        ["lg hỏi Cho phép", "lg mở netflix", "lg nguồn HDMI_2", "lg chữ phim hay", "lg tắt"]
+    );
 
     // Tivi chờ nhưng vẫn trả lời mạng: phải gửi tín hiệu bật, không tắt lần nữa
     tokio::time::sleep(Duration::from_millis(100)).await;

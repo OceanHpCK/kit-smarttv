@@ -54,6 +54,9 @@ pub struct Tv {
     pub token: Option<String>,
     #[serde(default)]
     pub ports: Ports,
+    /// Ứng dụng người dùng tự thêm (hữu ích khi Samsung không trả danh sách đầy đủ).
+    #[serde(default)]
+    pub extra_apps: Vec<App>,
 }
 
 /// Cổng của tivi. Chỉ khác mặc định khi kiểm tra với tivi giả lập.
@@ -73,7 +76,7 @@ impl Default for Ports {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     pub id: String,
     pub name: String,
@@ -91,6 +94,8 @@ pub struct View {
     pub online: bool,
     /// "on", "standby", hoặc None khi tivi không cho biết.
     pub power: Option<String>,
+    pub has_inputs: bool,
+    pub has_text: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -127,7 +132,7 @@ pub(crate) enum Fail {
     Refused(String),
 }
 
-/// Lệnh đi qua kết nối điều khiển. Samsung chỉ dùng `Key`.
+/// Lệnh đi qua kết nối điều khiển. Samsung chỉ dùng `Key` và `OpenUrl`.
 #[derive(Clone, Copy)]
 pub(crate) enum Op<'a> {
     Key(&'a str),
@@ -135,6 +140,11 @@ pub(crate) enum Op<'a> {
     Off,
     Apps,
     Launch(&'a str),
+    Inputs,
+    SwitchInput(&'a str),
+    Text(&'a str),
+    Toast(&'a str),
+    OpenUrl(&'a str),
 }
 
 type Slot = Arc<AsyncMutex<Option<Conn>>>;
@@ -234,6 +244,8 @@ impl Remote {
             paired: tv.brand == Brand::Xiaomi || self.get(&tv.id).is_ok_and(|t| t.token.is_some()),
             online,
             power,
+            has_inputs: tv.brand == Brand::Lg,
+            has_text: tv.brand == Brand::Lg,
         }
     }
 
@@ -303,6 +315,7 @@ impl Remote {
             let done = match (tv.brand, op) {
                 (Brand::Lg, op) => lg::run(conn, &tv, op).await,
                 (_, Op::Key(code)) => samsung::key(conn, code).await.map(|_| Value::Null),
+                (_, Op::OpenUrl(url)) => samsung::open_url(conn, url).await.map(|_| Value::Null),
                 _ => Err(Fail::Refused("Tivi này không có lệnh đó.".into())),
             };
             match done {
@@ -338,14 +351,85 @@ impl Remote {
         Ok("Đã gửi tín hiệu bật tivi")
     }
 
-    pub async fn apps(&self, id: &str) -> Result<Vec<App>> {
+    /// Chỉ tắt tivi nếu đang bật (không bao giờ vô tình bật lại tivi đang tắt).
+    pub async fn power_off(&self, id: &str) -> Result<()> {
         let tv = self.get(id)?;
         match tv.brand {
-            Brand::Samsung => samsung::apps(&self.http, &tv).await,
-            Brand::Lg if tv.token.is_none() => Err("Bấm một phím bất kỳ để ghép nối trước.".into()),
-            Brand::Lg => Ok(lg::read_apps(&self.run(id, false, Op::Apps).await?)),
-            Brand::Xiaomi => xiaomi::apps(&self.http, &tv).await,
+            Brand::Samsung => {
+                if let Some(dev) = samsung::device(&self.http, &tv).await {
+                    if dev.power.as_deref() != Some("standby") {
+                        let _ = self.run(id, false, Op::Key("KEY_POWER")).await;
+                    }
+                }
+                Ok(())
+            }
+            Brand::Lg => {
+                if tv.token.is_none() {
+                    return Ok(());
+                }
+                if let Ok(state) = self.run(id, false, Op::PowerState).await {
+                    if state != "standby" {
+                        let _ = self.run(id, false, Op::Off).await;
+                    }
+                }
+                Ok(())
+            }
+            Brand::Xiaomi => {
+                if xiaomi::is_ours(&self.http, &tv).await {
+                    let _ = xiaomi::key(&self.http, &tv, "power").await;
+                }
+                Ok(())
+            }
         }
+    }
+
+    /// Hiện thông báo trực tiếp lên màn hình TV (hỗ trợ LG webOS; hãng khác bỏ qua êm).
+    pub async fn notify(&self, id: &str, message: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        let msg: String = message.trim().chars().take(160).collect();
+        if msg.is_empty() {
+            return Ok(());
+        }
+        if tv.brand == Brand::Lg && tv.token.is_some() {
+            let _ = self.run(id, false, Op::Toast(&msg)).await;
+        }
+        Ok(())
+    }
+
+    /// Mở một địa chỉ web trực tiếp trên trình duyệt tích hợp của TV (LG webOS, Samsung Tizen).
+    pub async fn open_url(&self, id: &str, url: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        let url = url.trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("Địa chỉ URL không hợp lệ.".into());
+        }
+        match tv.brand {
+            Brand::Lg if tv.token.is_some() => {
+                let _ = self.run(id, false, Op::OpenUrl(url)).await;
+                Ok(())
+            }
+            Brand::Samsung => {
+                let _ = self.run(id, false, Op::OpenUrl(url)).await;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub async fn apps(&self, id: &str) -> Result<Vec<App>> {
+        let tv = self.get(id)?;
+        let mut list = match tv.brand {
+            Brand::Samsung => samsung::apps(&self.http, &tv).await?,
+            Brand::Lg if tv.token.is_none() => return Err("Bấm một phím bất kỳ để ghép nối trước.".into()),
+            Brand::Lg => lg::read_apps(&self.run(id, false, Op::Apps).await?),
+            Brand::Xiaomi => xiaomi::apps(&self.http, &tv).await?,
+        };
+        for extra in tv.extra_apps {
+            if !list.iter().any(|a| a.id == extra.id) {
+                list.push(extra);
+            }
+        }
+        Ok(list)
     }
 
     pub async fn launch(&self, id: &str, app: &str) -> Result<()> {
@@ -355,6 +439,63 @@ impl Remote {
             Brand::Lg => self.run(id, true, Op::Launch(app)).await.map(|_| ()),
             Brand::Xiaomi => xiaomi::launch(&self.http, &tv, app).await,
         }
+    }
+
+    pub async fn inputs(&self, id: &str) -> Result<Vec<App>> {
+        let tv = self.get(id)?;
+        match tv.brand {
+            Brand::Lg if tv.token.is_none() => Err("Bấm một phím bất kỳ để ghép nối trước.".into()),
+            Brand::Lg => Ok(lg::read_inputs(&self.run(id, false, Op::Inputs).await?)),
+            _ => Err("Tivi này chưa hỗ trợ đọc danh sách nguồn vào.".into()),
+        }
+    }
+
+    pub async fn switch_input(&self, id: &str, input: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        let input = input.trim();
+        if input.is_empty() || input.len() > 64 {
+            return Err("Mã nguồn vào không hợp lệ.".into());
+        }
+        match tv.brand {
+            Brand::Lg => self.run(id, true, Op::SwitchInput(input)).await.map(|_| ()),
+            _ => Err("Tivi này chưa hỗ trợ chuyển nguồn trực tiếp.".into()),
+        }
+    }
+
+    pub async fn send_text(&self, id: &str, text: &str) -> Result<()> {
+        let tv = self.get(id)?;
+        if text.is_empty() || text.chars().count() > 200 {
+            return Err("Nội dung nhập phải từ 1 đến 200 ký tự.".into());
+        }
+        match tv.brand {
+            Brand::Lg => self.run(id, true, Op::Text(text)).await.map(|_| ()),
+            _ => Err("Tivi này chưa hỗ trợ nhập chữ từ xa.".into()),
+        }
+    }
+
+    pub fn add_app(&self, id: &str, app_id: &str, name: &str) -> Result<()> {
+        let app_id = app_id.trim();
+        if !samsung::is_app_id(app_id) {
+            return Err("Mã ứng dụng không hợp lệ.".into());
+        }
+        let name = clean_name(name).ok_or("Tên ứng dụng không được để trống.")?;
+        self.edit(|tvs| {
+            let tv = tvs.iter_mut().find(|t| t.id == id).ok_or("Không có tivi này.")?;
+            if let Some(existing) = tv.extra_apps.iter_mut().find(|a| a.id == app_id) {
+                existing.name = name;
+            } else {
+                tv.extra_apps.push(App { id: app_id.to_owned(), name });
+            }
+            Ok(())
+        })
+    }
+
+    pub fn remove_app(&self, id: &str, app_id: &str) -> Result<()> {
+        self.edit(|tvs| {
+            let tv = tvs.iter_mut().find(|t| t.id == id).ok_or("Không có tivi này.")?;
+            tv.extra_apps.retain(|a| a.id != app_id);
+            Ok(())
+        })
     }
 
     pub fn rename(&self, id: &str, name: &str) -> Result<()> {
@@ -374,12 +515,24 @@ impl Remote {
         Ok(())
     }
 
-    /// Dò dải /24 mà máy này đang ở, thêm tivi mới và sửa IP của tivi đã chuyển địa chỉ.
+    /// Dò SSDP và dải /24 mà máy này đang ở, thêm tivi mới và sửa IP của tivi đã chuyển địa chỉ.
     pub async fn scan(&self) -> Result<Found> {
         let _only_one = self.scanning.try_lock().map_err(|_| "Đang tìm tivi, đợi vài giây.")?;
-        let me = net::local_ip().await.ok_or("Máy này chưa nối mạng nội bộ.")?;
-        let [a, b, c, own] = me.octets();
-        let ips = (1..255).filter(|d| *d != own).map(|d| Ipv4Addr::new(a, b, c, d)).collect();
+        let (me, mut ips) = futures_util::future::join(net::local_ip(), net::ssdp_discover()).await;
+        if let Some(me) = me {
+            let [a, b, c, own] = me.octets();
+            for d in 1..255 {
+                if d != own {
+                    let ip = Ipv4Addr::new(a, b, c, d);
+                    if !ips.contains(&ip) {
+                        ips.push(ip);
+                    }
+                }
+            }
+        }
+        if ips.is_empty() {
+            return Err("Máy này chưa nối mạng nội bộ.".into());
+        }
         let found = self.probe_all(ips).await;
         self.merge(found)
     }

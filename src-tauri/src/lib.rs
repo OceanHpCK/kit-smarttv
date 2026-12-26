@@ -29,6 +29,31 @@ async fn launch(remote: State<'_, Remote>, id: String, app: String) -> Result<()
 }
 
 #[tauri::command]
+async fn inputs(remote: State<'_, Remote>, id: String) -> Result<Vec<App>> {
+    remote.inputs(&id).await
+}
+
+#[tauri::command]
+async fn switch_input(remote: State<'_, Remote>, id: String, input: String) -> Result<()> {
+    remote.switch_input(&id, &input).await
+}
+
+#[tauri::command]
+async fn send_text(remote: State<'_, Remote>, id: String, text: String) -> Result<()> {
+    remote.send_text(&id, &text).await
+}
+
+#[tauri::command]
+async fn add_app(remote: State<'_, Remote>, id: String, app: String, name: String) -> Result<()> {
+    remote.add_app(&id, &app, &name)
+}
+
+#[tauri::command]
+async fn remove_app(remote: State<'_, Remote>, id: String, app: String) -> Result<()> {
+    remote.remove_app(&id, &app)
+}
+
+#[tauri::command]
 async fn scan(remote: State<'_, Remote>) -> Result<Found> {
     remote.scan().await
 }
@@ -67,7 +92,21 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list, key, power, apps, launch, scan, add_ip, rename, remove, reset
+            list,
+            key,
+            power,
+            apps,
+            launch,
+            inputs,
+            switch_input,
+            send_text,
+            add_app,
+            remove_app,
+            scan,
+            add_ip,
+            rename,
+            remove,
+            reset
         ])
         .run(tauri::generate_context!())
         .expect("không khởi động được app");
