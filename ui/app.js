@@ -587,4 +587,10 @@ setInterval(() => {
   }
 }, 1000);
 setInterval(refresh, 6000);
+(async () => {
+  try {
+    const v = native ? await native('hub_call', { command: 'version', args: {} }) : await (await fetch('/api/version')).json();
+    if (v?.version) $('vertag').textContent = `v${v.version}${v.git ? `·${v.git}` : ''}`;
+  } catch {}
+})();
 refresh();

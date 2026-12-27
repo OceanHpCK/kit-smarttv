@@ -5,7 +5,7 @@ set -euo pipefail
 # Chạy từ thư mục gốc dự án: bash packaging/build-deb.sh
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="0.2.0"
+VER="0.2.1"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 OUT_DIR="${ROOT}/dist"
 STAGE="${OUT_DIR}/deb-stage"

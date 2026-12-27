@@ -59,6 +59,7 @@ async fn run() -> Result<(), String> {
     } else if hub.public_url().is_empty() && !ip.starts_with('<') {
         hub.set_public_url(format!("http://{ip}:{}", o.port));
     }
+    println!("Remote Tivi Hub v{} ({})", remote_tivi_hub::VERSION, remote_tivi_hub::GIT_SHA);
     println!("Mở trên điện thoại (cùng Wi-Fi):  http://{ip}:{}", o.port);
     println!("Mã PIN:  {}", hub.pin());
     println!("Dữ liệu: {}\n\nCtrl+C để dừng.", o.dir.display());

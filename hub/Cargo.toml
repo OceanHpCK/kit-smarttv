@@ -1,6 +1,6 @@
 [package]
 name = "remote-tivi-hub"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "Bộ trung tâm chạy 24/24: điều khiển tivi từ trình duyệt của điện thoại"
 

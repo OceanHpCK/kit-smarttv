@@ -5,6 +5,9 @@ pub mod guard;
 pub mod kidtv;
 pub mod telegram;
 
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const GIT_SHA: &str = env!("BUILD_GIT_SHA");
+
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -269,6 +272,7 @@ impl Hub {
             }
         }
         match command {
+            "version" => out(Ok(json!({"version": VERSION, "git": GIT_SHA}))),
             "list" => out(Ok(r.list().await)),
             "key" => out(r.key(id, &args.key).await),
             "power" => out(r.power(id).await),
@@ -519,6 +523,10 @@ async fn kidtv_watched(State(hub): State<Arc<Hub>>, UrlPath(_id): UrlPath<String
     }
 }
 
+async fn api_version() -> Response {
+    Json(json!({"version": VERSION, "git": GIT_SHA})).into_response()
+}
+
 pub fn router(hub: Arc<Hub>) -> Router {
     fn file(kind: &'static str, body: &'static [u8]) -> axum::routing::MethodRouter<Arc<Hub>> {
         get(move || async move { ([(header::CONTENT_TYPE, kind)], body) })
@@ -535,6 +543,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/kidtv/{id}", file("text/html; charset=utf-8", include_bytes!("../../ui/kidtv.html")))
         .route("/kidtv-api/{id}/videos", post(kidtv_videos))
         .route("/kidtv-api/{id}/watched", post(kidtv_watched))
+        .route("/api/version", get(api_version))
         .route("/api/{command}", post(api))
         .layer(DefaultBodyLimit::max(8192))
         .layer(axum::middleware::map_response(|mut res: Response| async {
