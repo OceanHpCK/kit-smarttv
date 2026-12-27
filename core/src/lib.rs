@@ -25,6 +25,8 @@ pub type Result<T> = std::result::Result<T, String>;
 pub(crate) const NOT_FOUND: &str = "Không thấy tivi. Tivi đang tắt, khác mạng hoặc đã đổi IP: bấm Tìm tivi.";
 
 pub(crate) const NOT_ALLOWED: &str = "Tivi chưa cho phép. Bấm lại rồi chọn Cho phép trên tivi.";
+/// Đợi lệnh khác tới cùng tivi xong trong bao lâu khi hỏi trạng thái.
+const BUSY: std::time::Duration = std::time::Duration::from_secs(3);
 const LOST: &str = "Mất kết nối với tivi, thử bấm lại.";
 
 /// IP của máy này trong Wi-Fi hoặc mạng dây.
@@ -118,7 +120,14 @@ pub struct View {
     pub has_text: bool,
     pub foreground_app: Option<String>,
     pub volume: Option<VolumeInfo>,
+    /// Vì sao chưa khóa được tivi này; None khi khóa được.
+    pub lock_note: Option<&'static str>,
 }
+
+const NO_LOCK_XIAOMI: &str = "Tivi Xiaomi/Redmi không cho biết màn hình đang bật hay tắt, nên hub chỉ điều khiển được, chưa khóa và đếm giờ được.";
+const NO_LOCK_UNPAIRED: &str = "Chưa ghép nối nên chưa khóa được: bấm một phím bất kỳ rồi chọn Cho phép trên tivi.";
+const NO_LOCK_SAMSUNG: &str =
+    "Tivi Samsung này không cho biết đang bật hay tắt, nên hub chỉ điều khiển được, chưa khóa và đếm giờ được.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Found {
@@ -154,7 +163,7 @@ pub(crate) enum Fail {
     Refused(String),
 }
 
-/// Lệnh đi qua kết nối điều khiển. Samsung chỉ dùng `Key` và `OpenUrl`.
+/// Lệnh đi qua kết nối điều khiển. Samsung chỉ dùng `Key`.
 #[derive(Clone, Copy)]
 pub(crate) enum Op<'a> {
     Key(&'a str),
@@ -240,6 +249,21 @@ impl Remote {
         lock(&self.conns).clear();
     }
 
+    /// Mã máy và hãng của tivi. Mã máy không đổi khi gỡ rồi thêm lại tivi.
+    pub fn identity(&self, id: &str) -> Result<(String, Brand)> {
+        self.get(id).map(|tv| (tv.uid, tv.brand))
+    }
+
+    /// Cặp (id, mã máy) của mọi tivi đã lưu.
+    pub fn identities(&self) -> Vec<(String, String)> {
+        lock(&self.tvs).iter().map(|t| (t.id.clone(), t.uid.clone())).collect()
+    }
+
+    /// Trạng thái hiện tại của một tivi.
+    pub async fn look(&self, id: &str) -> Result<View> {
+        Ok(self.view(&self.get(id)?).await)
+    }
+
     pub async fn list(&self) -> Vec<View> {
         let tvs = lock(&self.tvs).clone();
         futures_util::future::join_all(tvs.iter().map(|tv| self.view(tv))).await
@@ -261,27 +285,36 @@ impl Remote {
         if !online {
             self.drop_conn(&tv.id);
         }
+        let paired = tv.brand == Brand::Xiaomi || self.get(&tv.id).is_ok_and(|t| t.token.is_some());
+        let lock_note = match tv.brand {
+            Brand::Xiaomi => Some(NO_LOCK_XIAOMI),
+            _ if !paired => Some(NO_LOCK_UNPAIRED),
+            Brand::Samsung if online && power.is_none() => Some(NO_LOCK_SAMSUNG),
+            _ => None,
+        };
         View {
             id: tv.id.clone(),
             name: tv.name.clone(),
             brand: tv.brand,
             ip: tv.ip,
             keys: keys.iter().map(|k| k.0).collect(),
-            paired: tv.brand == Brand::Xiaomi || self.get(&tv.id).is_ok_and(|t| t.token.is_some()),
+            paired,
             online,
             power,
             has_inputs: tv.brand == Brand::Lg,
             has_text: tv.brand == Brand::Lg,
             foreground_app,
             volume,
+            lock_note,
         }
     }
 
     /// Đang trả lời hay không, "on"/"standby", app đang mở và âm lượng nếu biết. Không bao giờ làm tivi hiện câu hỏi ghép nối.
     async fn lg_state(&self, tv: &Tv) -> (bool, Option<String>, Option<String>, Option<VolumeInfo>) {
         let slot = self.slot(&tv.id);
-        let idle = slot.try_lock().is_ok(); // đang bận nghĩa là đang chờ người dùng chọn Cho phép
-        if tv.token.is_none() || !idle {
+        // Nơi khác đang hỏi cùng lúc thì đợi một chút. Bận lâu nghĩa là đang chờ người dùng chọn Cho phép.
+        let busy = tv.token.is_none() || tokio::time::timeout(BUSY, slot.lock()).await.is_err();
+        if busy {
             return (lg::hello(tv).await.is_some(), None, None, None);
         }
         match self.run(&tv.id, false, Op::PowerState).await {
@@ -347,7 +380,7 @@ impl Remote {
                 *slot = None;
                 let new = match tv.brand {
                     Brand::Lg => lg::open(&tv, ask).await?,
-                    _ => samsung::open(&self.http, &tv).await?,
+                    _ => samsung::open(&self.http, &tv, ask).await?,
                 };
                 if (new.token.is_some() && new.token != tv.token) || (new.mac.is_some() && new.mac != tv.mac) {
                     self.learn(id, |t| {
@@ -361,7 +394,6 @@ impl Remote {
             let done = match (tv.brand, op) {
                 (Brand::Lg, op) => lg::run(conn, &tv, op).await,
                 (_, Op::Key(code)) => samsung::key(conn, code).await.map(|_| Value::Null),
-                (_, Op::OpenUrl(url)) => samsung::open_url(conn, url).await.map(|_| Value::Null),
                 _ => Err(Fail::Refused("Tivi này không có lệnh đó.".into())),
             };
             match done {
@@ -403,7 +435,7 @@ impl Remote {
         match tv.brand {
             Brand::Samsung => {
                 if let Some(dev) = samsung::device(&self.http, &tv).await {
-                    if dev.power.as_deref() != Some("standby") {
+                    if dev.power.as_deref() == Some("on") {
                         let _ = self.run(id, false, Op::Key("KEY_POWER")).await;
                     }
                 }
@@ -420,12 +452,8 @@ impl Remote {
                 }
                 Ok(())
             }
-            Brand::Xiaomi => {
-                if xiaomi::is_ours(&self.http, &tv).await {
-                    let _ = xiaomi::key(&self.http, &tv, "power").await;
-                }
-                Ok(())
-            }
+            // Phím nguồn vừa bật vừa tắt, mà Xiaomi không cho biết màn hình đang bật hay tắt
+            Brand::Xiaomi => Err(NO_LOCK_XIAOMI.into()),
         }
     }
 
@@ -442,7 +470,7 @@ impl Remote {
         Ok(())
     }
 
-    /// Mở một địa chỉ web trực tiếp trên trình duyệt tích hợp của TV (LG webOS, Samsung Tizen).
+    /// Mở một địa chỉ web trên trình duyệt của tivi. Chỉ LG làm được: Samsung đời mới mở trình duyệt nhưng bỏ qua địa chỉ.
     pub async fn open_url(&self, id: &str, url: &str) -> Result<()> {
         let tv = self.get(id)?;
         let url = url.trim();
@@ -450,15 +478,9 @@ impl Remote {
             return Err("Địa chỉ URL không hợp lệ.".into());
         }
         match tv.brand {
-            Brand::Lg if tv.token.is_some() => {
-                let _ = self.run(id, false, Op::OpenUrl(url)).await;
-                Ok(())
-            }
-            Brand::Samsung => {
-                let _ = self.run(id, false, Op::OpenUrl(url)).await;
-                Ok(())
-            }
-            _ => Ok(()),
+            Brand::Lg if tv.token.is_some() => self.run(id, false, Op::OpenUrl(url)).await.map(|_| ()),
+            Brand::Lg => Err(NO_LOCK_UNPAIRED.into()),
+            _ => Err("Chỉ tivi LG mở được trang web từ xa.".into()),
         }
     }
 

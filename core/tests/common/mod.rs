@@ -23,6 +23,9 @@ pub struct Fake {
     /// Khóa LG đang được tivi chấp nhận, và trạng thái nguồn LG báo về.
     pub lg_key: Mutex<String>,
     pub lg_power: Mutex<String>,
+    /// Ứng dụng LG báo là đang mở.
+    pub lg_app: Mutex<String>,
+    pub samsung_power: Mutex<String>,
     pub hangup: Notify,
     pub verbose: bool,
 }
@@ -69,6 +72,8 @@ impl Fake {
             refuse: AtomicBool::new(false),
             lg_key: Mutex::new("khoa1".into()),
             lg_power: Mutex::new("Active".into()),
+            lg_app: Mutex::new("youtube.leanback.v4".into()),
+            samsung_power: Mutex::new("on".into()),
             hangup: Notify::new(),
             verbose,
         });
@@ -84,7 +89,7 @@ impl Fake {
         if path == "/api/v2/" {
             return Some(json!({"device": {
                 "duid": *self.uid.lock().unwrap(), "name": "85&quot; Mini LED (giả lập)",
-                "PowerState": "on", "wifiMac": "02:00:00:00:00:01", "type": "Samsung SmartTV"}}));
+                "PowerState": *self.samsung_power.lock().unwrap(), "wifiMac": "02:00:00:00:00:01", "type": "Samsung SmartTV"}}));
         }
         let app = path.strip_prefix("/api/v2/applications/")?;
         if method == "POST" {
@@ -300,10 +305,11 @@ async fn lg_session(io: impl AsyncRead + AsyncWrite + Unpin, fake: Arc<Fake>, se
             }
             (_, "ssap://system.launcher/open") => {
                 fake.add(format!("lg open {}", payload["target"].as_str().unwrap_or("")));
+                *fake.lg_app.lock().unwrap() = "com.webos.app.browser".into();
                 send("response", json!({"returnValue": true})).await;
             }
             (_, "ssap://com.webos.applicationManager/getForegroundAppInfo") => {
-                send("response", json!({"appId": "youtube.leanback.v4", "returnValue": true})).await;
+                send("response", json!({"appId": *fake.lg_app.lock().unwrap(), "returnValue": true})).await;
             }
             (_, "ssap://audio/getVolume") => {
                 send("response", json!({"volumeStatus": {"volume": 24, "muteStatus": false}, "returnValue": true}))

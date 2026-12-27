@@ -8,41 +8,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use tivi_core::Brand;
 
 const DEFAULT_MESSAGE: &str = "Hết giờ xem tivi rồi! Hãy nghỉ mắt nhé.";
 const REENFORCE_MS: u64 = 15_000;
-const FAST_REENFORCE_MS: u64 = 3_000;
+const FAST_REENFORCE_MS: u64 = 8_000;
+const ATTEMPT_MS: u64 = 5_000;
+const PARENT_ON: &str = "Đang ở chế độ Bố Mẹ xem. Tắt chế độ này trước.";
 const TELEGRAM_DEBOUNCE_MS: u64 = 120_000;
 const VN_OFFSET_SECS: i64 = 7 * 3600;
-const BROWSER_APP_IDS: &[&str] = &["com.webos.app.browser", "org.tizen.browser"];
+const BROWSER_APP_IDS: &[&str] = &["com.webos.app.browser", "org.tizen.browser", "3202010022079"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnforceMode {
+    #[default]
     TvScreen,
     PowerOff,
     Pause,
 }
 
-impl Default for EnforceMode {
-    fn default() -> Self {
-        Self::TvScreen
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Subject {
+    #[default]
     Math,
     Vietnamese,
     English,
     Mixed,
-}
-
-impl Default for Subject {
-    fn default() -> Self {
-        Self::Math
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -249,6 +242,9 @@ pub enum GuardState {
         watch_remaining_secs: u64,
         #[serde(default)]
         extra_reward: bool,
+        /// Khóa gốc hết lúc nào, khi bé làm bài để xin thêm giờ.
+        #[serde(default)]
+        base_until_ms: Option<u64>,
     },
     Locked {
         until_ms: u64,
@@ -258,6 +254,8 @@ pub enum GuardState {
         watch_remaining_secs: u64,
         #[serde(default)]
         extra_reward: bool,
+        #[serde(default)]
+        base_until_ms: Option<u64>,
     },
 }
 
@@ -297,9 +295,23 @@ struct Entry {
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum PublicState {
     Idle,
-    Watching { remaining_secs: u64, next_quiz_secs: Option<u64> },
-    QuizPending { question: PublicQuiz, watch_remaining_secs: u64, extra_reward: bool },
-    Locked { remaining_secs: u64, reason: String, message: String, resume_quiz: bool, indefinite: bool },
+    Watching {
+        remaining_secs: u64,
+        next_quiz_secs: Option<u64>,
+    },
+    QuizPending {
+        question: PublicQuiz,
+        watch_remaining_secs: u64,
+        extra_reward: bool,
+    },
+    Locked {
+        remaining_secs: u64,
+        reason: String,
+        message: String,
+        resume_quiz: bool,
+        indefinite: bool,
+        can_extra: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -352,34 +364,6 @@ pub struct ReportView {
     pub overtime_today: u32,
     pub days: Vec<DayBar>,
     pub apps: Vec<AppUsage>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EnforceKind {
-    TvScreen,
-    PowerOff,
-    Pause,
-    ToastOnly,
-    KidTv,
-}
-
-pub struct EnforceAction {
-    pub tv_id: String,
-    pub message: String,
-    pub kind: EnforceKind,
-    pub notify: bool,
-    pub telegram: Option<(String, String, String)>,
-}
-
-pub struct GuardStore {
-    path: PathBuf,
-    entries: Mutex<HashMap<String, Entry>>,
-    last_enforce: Mutex<HashMap<String, u64>>,
-    last_telegram: Mutex<HashMap<String, u64>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn now_ms() -> u64 {
@@ -467,14 +451,6 @@ fn rand_range(lo: u32, hi: u32) -> u32 {
     lo + (rand_u32() % (hi - lo + 1))
 }
 
-fn mode_to_kind(mode: EnforceMode) -> EnforceKind {
-    match mode {
-        EnforceMode::TvScreen => EnforceKind::TvScreen,
-        EnforceMode::PowerOff => EnforceKind::PowerOff,
-        EnforceMode::Pause => EnforceKind::Pause,
-    }
-}
-
 fn ensure_today(entry: &mut Entry, now: u64) -> bool {
     let (date, _, _) = vn_clock(now);
     if entry.today.date == date {
@@ -487,6 +463,14 @@ fn ensure_today(entry: &mut Entry, now: u64) -> bool {
     }
     entry.today = DayStats { date, ..DayStats::default() };
     entry.daily_quiz_secs = 0;
+    // Bài xin thêm giờ của hôm qua không còn ý nghĩa: hạn mức đã làm mới
+    if matches!(
+        entry.state,
+        GuardState::QuizPending { extra_reward: true, base_until_ms: None, .. }
+            | GuardState::Locked { extra_reward: true, base_until_ms: None, .. }
+    ) {
+        entry.state = GuardState::Idle;
+    }
     true
 }
 
@@ -495,397 +479,558 @@ fn daily_limit_mins(cfg: &GuardConfig, is_weekend: bool, bonus: u32) -> u32 {
     base.saturating_add(bonus)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnforceKind {
+    TvScreen,
+    PowerOff,
+    Pause,
+    ToastOnly,
+    KidTv,
+}
+
+#[derive(Debug)]
+pub struct EnforceAction {
+    pub message: String,
+    pub kind: EnforceKind,
+    pub notify: bool,
+    pub telegram: Option<(String, String, String)>,
+}
+
+/// Trang của hub đang hiện trên tivi. Trang tự báo về vài giây một lần.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Lock,
+    Kid,
+}
+
+/// Những gì hub biết về tivi ở một lần nhìn.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen<'a> {
+    pub name: &'a str,
+    pub brand: Brand,
+    /// None khi tivi không cho biết đang bật hay tắt: khi đó không đếm giờ và không khóa.
+    pub power: Option<bool>,
+    pub app: Option<&'a str>,
+    pub page: Option<Page>,
+}
+
+/// Vì sao đang khóa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    Manual,
+    Schedule,
+    Daily,
+    Session,
+    Penalty,
+}
+
+struct Block {
+    why: Why,
+    reason: String,
+    message: String,
+    until_ms: Option<u64>,
+}
+
+/// Kết luận duy nhất về việc bé có được xem không. Mọi nơi đều hỏi `decide`, không tự suy ra.
+enum Decision {
+    Open,
+    Quiz,
+    Locked(Block),
+}
+
+/// Việc khóa đang diễn ra trên tivi; chỉ giữ trong bộ nhớ.
+#[derive(Default)]
+struct Live {
+    /// Cách khóa đang áp dụng; None khi được xem.
+    kind: Option<EnforceKind>,
+    /// Tivi đã yên (tắt, hoặc đang hiện màn hình khóa). Rời khỏi trạng thái này là bé cố mở.
+    settled: bool,
+    last_enforce: u64,
+    last_telegram: u64,
+}
+
+pub struct GuardStore {
+    path: PathBuf,
+    entries: Mutex<HashMap<String, Entry>>,
+    live: Mutex<HashMap<String, Live>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Đọc file JSON. File hỏng thì dùng bản sao lưu `.bak` và giữ file hỏng lại để xem; cả hai đều hỏng thì báo lỗi.
+pub(crate) fn load_or_backup<T: Default + serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(format!("Không đọc được {}: {e}", path.display())),
+    };
+    let broken = match serde_json::from_slice(&raw) {
+        Ok(value) => return Ok(value),
+        Err(e) => format!("File {} bị hỏng: {e}", path.display()),
+    };
+    let saved = std::fs::read(path.with_extension("bak")).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
+    let value = saved.ok_or_else(|| broken.clone())?;
+    let _ = std::fs::copy(path, path.with_extension("hong"));
+    eprintln!("{broken}. Đã dùng bản sao lưu gần nhất.");
+    Ok(value)
+}
+
+fn advance(entry: &mut Entry, now: u64) -> bool {
+    let mut dirty = ensure_today(entry, now);
+    if entry.parent_mode_until_ms.is_some_and(|u| now >= u) {
+        entry.parent_mode_until_ms = None;
+        dirty = true;
+    }
+    if entry.manual_lock.as_ref().and_then(|m| m.until_ms).is_some_and(|u| now >= u) {
+        entry.manual_lock = None;
+        dirty = true;
+    }
+    let next = match &entry.state {
+        GuardState::Idle => None,
+        // Hết phiên được xét trước bài tập, để bài tập không nuốt mất lượt khóa
+        GuardState::Watching { ends_at_ms, .. } if now >= *ends_at_ms => Some(GuardState::Locked {
+            until_ms: now + u64::from(entry.config.lock_mins) * 60_000,
+            reason: "Hết giờ xem tivi".into(),
+            message: entry.config.message.clone(),
+            resume_quiz: false,
+            watch_remaining_secs: 0,
+            extra_reward: false,
+            base_until_ms: None,
+        }),
+        GuardState::Watching { ends_at_ms, next_quiz_at_ms } if next_quiz_at_ms.is_some_and(|t| now >= t) => {
+            Some(GuardState::QuizPending {
+                question: generate_question(entry.config.grade, entry.config.subject),
+                watch_remaining_secs: (ends_at_ms - now).div_ceil(1000),
+                extra_reward: false,
+                base_until_ms: None,
+            })
+        }
+        GuardState::Watching { .. } => None,
+        // Khóa gốc đã hết trong lúc bé làm bài xin thêm giờ
+        GuardState::QuizPending { extra_reward: true, base_until_ms: Some(u), .. }
+        | GuardState::Locked { extra_reward: true, base_until_ms: Some(u), .. }
+            if now >= *u =>
+        {
+            Some(GuardState::Idle)
+        }
+        GuardState::QuizPending { .. } => None,
+        GuardState::Locked { until_ms, .. } if now < *until_ms => None,
+        GuardState::Locked { resume_quiz: true, watch_remaining_secs, extra_reward, base_until_ms, .. } => {
+            Some(GuardState::QuizPending {
+                question: generate_question(entry.config.grade, entry.config.subject),
+                watch_remaining_secs: *watch_remaining_secs,
+                extra_reward: *extra_reward,
+                base_until_ms: *base_until_ms,
+            })
+        }
+        GuardState::Locked { .. } => Some(GuardState::Idle),
+    };
+    if let Some(state) = next {
+        entry.state = state;
+        dirty = true;
+    }
+    dirty
+}
+
+/// Thứ tự: Bố Mẹ xem → khóa tay → giờ ngủ/học → bài xin thêm giờ → hạn mức ngày → phiên → bài tập.
+fn decide(entry: &Entry, now: u64) -> Decision {
+    if parent_secs(entry, now) > 0 {
+        return Decision::Open;
+    }
+    if let Some(m) = entry.manual_lock.as_ref().filter(|m| m.until_ms.is_none_or(|u| u > now)) {
+        return Decision::Locked(Block {
+            why: Why::Manual,
+            reason: m.reason.clone(),
+            message: m.message.clone(),
+            until_ms: m.until_ms,
+        });
+    }
+    let (_, is_weekend, mins_of_day) = vn_clock(now);
+    if let Some((reason, message)) = schedule_block_reason(&entry.config, mins_of_day) {
+        return Decision::Locked(Block { why: Why::Schedule, reason: reason.into(), message, until_ms: None });
+    }
+    let by_state = match &entry.state {
+        GuardState::QuizPending { extra_reward, .. } => Some((Decision::Quiz, *extra_reward)),
+        GuardState::Locked { until_ms, reason, message, resume_quiz, extra_reward, .. } if *until_ms > now => {
+            let block = Block {
+                why: if *resume_quiz { Why::Penalty } else { Why::Session },
+                reason: reason.clone(),
+                message: message.clone(),
+                until_ms: Some(*until_ms),
+            };
+            Some((Decision::Locked(block), *extra_reward))
+        }
+        _ => None,
+    };
+    if let Some((decision, true)) = by_state {
+        return decision;
+    }
+    if entry.config.auto_daily && entry.today.used_secs >= daily_limit_secs(entry, is_weekend) {
+        let message = if entry.config.message == DEFAULT_MESSAGE {
+            format!("Con đã xem đủ {} phút hôm nay rồi! Nghỉ mắt thôi nào.", entry.today.used_secs / 60)
+        } else {
+            entry.config.message.clone()
+        };
+        return Decision::Locked(Block {
+            why: Why::Daily,
+            reason: "Hết hạn mức xem hôm nay".into(),
+            message,
+            until_ms: None,
+        });
+    }
+    by_state.map_or(Decision::Open, |(decision, _)| decision)
+}
+
+fn parent_secs(entry: &Entry, now: u64) -> u64 {
+    entry.parent_mode_until_ms.map_or(0, |u| u.saturating_sub(now).div_ceil(1000))
+}
+
+fn daily_limit_secs(entry: &Entry, is_weekend: bool) -> u64 {
+    u64::from(daily_limit_mins(&entry.config, is_weekend, entry.today.bonus_mins)) * 60
+}
+
+/// Bài tập chỉ hẹn khi phiên còn thời gian sau đó.
+fn next_quiz(cfg: &GuardConfig, now: u64, ends_at_ms: u64) -> Option<u64> {
+    let at = now + u64::from(cfg.quiz_interval_mins) * 60_000;
+    (cfg.quiz_enabled && at < ends_at_ms).then_some(at)
+}
+
+/// Cho xem thêm `secs` giây theo phiên; 0 nghĩa là không có phiên nào.
+fn watch_for(entry: &mut Entry, now: u64, secs: u64) {
+    entry.state = if secs == 0 {
+        GuardState::Idle
+    } else {
+        let ends_at_ms = now + secs * 1000;
+        GuardState::Watching { ends_at_ms, next_quiz_at_ms: next_quiz(&entry.config, now, ends_at_ms) }
+    };
+}
+
+/// Cộng phút vào hạn mức ngày, bảo đảm bé thực sự còn ít nhất `mins` phút dù đã xem quá hạn.
+fn add_daily_bonus(entry: &mut Entry, now: u64, mins: u32) {
+    let (_, is_weekend, _) = vn_clock(now);
+    let over = entry.today.used_secs.saturating_sub(daily_limit_secs(entry, is_weekend)).div_ceil(60) as u32;
+    let over = if entry.config.auto_daily { over } else { 0 };
+    entry.today.bonus_mins = entry.today.bonus_mins.saturating_add(over).saturating_add(mins);
+    entry.today.warned_10m = false;
+    entry.today.warned_2m = false;
+}
+
+/// Cách khóa hợp với hãng tivi. Bài tập phải hiện được đề nên luôn dùng màn hình trên tivi.
+fn kind_for(brand: Brand, mode: EnforceMode, quiz: bool) -> EnforceKind {
+    match (brand, mode) {
+        (Brand::Lg, _) if quiz => EnforceKind::TvScreen,
+        (Brand::Lg, EnforceMode::TvScreen) => EnforceKind::TvScreen,
+        (_, EnforceMode::Pause) => EnforceKind::Pause,
+        _ => EnforceKind::PowerOff,
+    }
+}
+
+fn telegram(entry: &Entry, live: &mut Live, now: u64, text: String) -> Option<(String, String, String)> {
+    let (token, chat) = (&entry.config.telegram_bot_token, &entry.config.telegram_chat_id);
+    if token.is_empty() || chat.is_empty() || now.saturating_sub(live.last_telegram) < TELEGRAM_DEBOUNCE_MS {
+        return None;
+    }
+    live.last_telegram = now;
+    Some((token.clone(), chat.clone(), text))
+}
+
+fn to_view(entry: &Entry, now: u64) -> GuardView {
+    let (date, is_weekend, mins_of_day) = vn_clock(now);
+    let limit_mins = daily_limit_mins(&entry.config, is_weekend, entry.today.bonus_mins);
+    let used_mins = (entry.today.used_secs / 60) as u32;
+    let parent_mode_secs = parent_secs(entry, now);
+    let schedule_blocked = (parent_mode_secs == 0)
+        .then(|| schedule_block_reason(&entry.config, mins_of_day).map(|(r, _)| r.to_owned()))
+        .flatten();
+    let extra_left = entry.config.extra_requests_per_day.saturating_sub(entry.today.extra_requests_used);
+    let daily = DailySummary {
+        date,
+        is_weekend,
+        used_mins,
+        used_secs: entry.today.used_secs,
+        limit_mins,
+        remaining_mins: limit_mins.saturating_sub(used_mins),
+        bonus_mins: entry.today.bonus_mins,
+        extra_requests_left: extra_left,
+        overtime_attempts: entry.today.overtime_attempts,
+        parent_mode_secs,
+        schedule_blocked,
+    };
+    let state = match (decide(entry, now), &entry.state) {
+        (Decision::Locked(b), _) => PublicState::Locked {
+            remaining_secs: b.until_ms.map_or(0, |u| u.saturating_sub(now).div_ceil(1000)),
+            indefinite: b.until_ms.is_none(),
+            resume_quiz: b.why == Why::Penalty,
+            can_extra: extra_left > 0 && matches!(b.why, Why::Daily | Why::Session),
+            reason: b.reason,
+            message: b.message,
+        },
+        (Decision::Quiz, GuardState::QuizPending { question, watch_remaining_secs, extra_reward, .. }) => {
+            PublicState::QuizPending {
+                question: PublicQuiz::from(question),
+                watch_remaining_secs: *watch_remaining_secs,
+                extra_reward: *extra_reward,
+            }
+        }
+        (_, GuardState::Watching { ends_at_ms, next_quiz_at_ms }) => PublicState::Watching {
+            remaining_secs: ends_at_ms.saturating_sub(now).div_ceil(1000),
+            next_quiz_secs: next_quiz_at_ms.map(|t| t.saturating_sub(now).div_ceil(1000)),
+        },
+        _ => PublicState::Idle,
+    };
+    GuardView { config: entry.config.redacted(), state, daily }
+}
+
+/// Mọi hàm nhận `uid` của tivi (không phải `id`), để luật còn nguyên khi gỡ rồi thêm lại tivi.
 impl GuardStore {
     pub fn open(dir: &Path) -> Result<Self, String> {
         let path = dir.join("guard.json");
-        let entries = match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-            Err(e) => return Err(format!("Không đọc được {}: {e}", path.display())),
-        };
-        Ok(Self { path, entries: Mutex::new(entries), last_enforce: Mutex::default(), last_telegram: Mutex::default() })
+        let entries = load_or_backup(&path)?;
+        Ok(Self { path, entries: Mutex::new(entries), live: Mutex::default() })
     }
 
     fn save(&self, map: &HashMap<String, Entry>) -> Result<(), String> {
         tivi_core::write_private(&self.path, map).map_err(|e| format!("Không lưu được cấu hình hẹn giờ: {e}"))
     }
 
-    fn active_parent_secs(entry: &Entry, now: u64) -> u64 {
-        entry.parent_mode_until_ms.map_or(0, |u| u.saturating_sub(now) / 1000)
-    }
-
-    fn effective_block(entry: &Entry, now: u64) -> Option<(String, String, u64, bool)> {
-        if Self::active_parent_secs(entry, now) > 0 {
-            return None;
-        }
-        if let Some(m) = &entry.manual_lock {
-            match m.until_ms {
-                Some(u) if u > now => return Some((m.reason.clone(), m.message.clone(), (u - now) / 1000, false)),
-                None => return Some((m.reason.clone(), m.message.clone(), 0, true)),
-                _ => {}
-            }
-        }
-        let (_, is_weekend, mins_of_day) = vn_clock(now);
-        if let Some((reason, msg)) = schedule_block_reason(&entry.config, mins_of_day) {
-            return Some((reason.into(), msg, 0, true));
-        }
-        if entry.config.auto_daily {
-            let limit_secs = u64::from(daily_limit_mins(&entry.config, is_weekend, entry.today.bonus_mins)) * 60;
-            if entry.today.used_secs >= limit_secs {
-                let used_m = (entry.today.used_secs / 60) as u32;
-                let msg = if entry.config.message == DEFAULT_MESSAGE {
-                    format!("Con đã xem đủ {used_m} phút hôm nay rồi! Nghỉ mắt thôi nào.")
-                } else {
-                    entry.config.message.clone()
-                };
-                return Some(("Hết hạn mức xem hôm nay".into(), msg, 0, true));
-            }
-        }
-        None
-    }
-
-    fn to_view(entry: &Entry, now: u64) -> GuardView {
-        let (date, is_weekend, mins_of_day) = vn_clock(now);
-        let used_secs = if entry.today.date == date { entry.today.used_secs } else { 0 };
-        let bonus_mins = if entry.today.date == date { entry.today.bonus_mins } else { 0 };
-        let extra_used = if entry.today.date == date { entry.today.extra_requests_used } else { 0 };
-        let overtime = if entry.today.date == date { entry.today.overtime_attempts } else { 0 };
-        let limit_mins = daily_limit_mins(&entry.config, is_weekend, bonus_mins);
-        let used_mins = (used_secs / 60) as u32;
-        let remaining_mins = limit_mins.saturating_sub(used_mins);
-        let parent_mode_secs = Self::active_parent_secs(entry, now);
-        let schedule_blocked = if parent_mode_secs == 0 {
-            schedule_block_reason(&entry.config, mins_of_day).map(|(r, _)| r.to_owned())
-        } else {
-            None
-        };
-
-        let daily = DailySummary {
-            date,
-            is_weekend,
-            used_mins,
-            used_secs,
-            limit_mins,
-            remaining_mins,
-            bonus_mins,
-            extra_requests_left: entry.config.extra_requests_per_day.saturating_sub(extra_used),
-            overtime_attempts: overtime,
-            parent_mode_secs,
-            schedule_blocked,
-        };
-
-        let state = match &entry.state {
-            GuardState::QuizPending { question, watch_remaining_secs, extra_reward } => PublicState::QuizPending {
-                question: PublicQuiz::from(question),
-                watch_remaining_secs: *watch_remaining_secs,
-                extra_reward: *extra_reward,
-            },
-            GuardState::Locked { until_ms, reason, message, resume_quiz, .. } if *until_ms > now => {
-                PublicState::Locked {
-                    remaining_secs: (until_ms - now) / 1000,
-                    reason: reason.clone(),
-                    message: message.clone(),
-                    resume_quiz: *resume_quiz,
-                    indefinite: false,
-                }
-            }
-            _ => {
-                if let Some((reason, message, rem, indefinite)) = Self::effective_block(entry, now) {
-                    PublicState::Locked { remaining_secs: rem, reason, message, resume_quiz: false, indefinite }
-                } else if let GuardState::Watching { ends_at_ms, next_quiz_at_ms } = &entry.state {
-                    PublicState::Watching {
-                        remaining_secs: ends_at_ms.saturating_sub(now) / 1000,
-                        next_quiz_secs: next_quiz_at_ms.map(|t| t.saturating_sub(now) / 1000),
-                    }
-                } else {
-                    PublicState::Idle
-                }
-            }
-        };
-        GuardView { config: entry.config.redacted(), state, daily }
-    }
-
-    pub fn get(&self, tv_id: &str) -> GuardView {
+    /// Sửa một tivi rồi lưu.
+    fn change<R>(&self, uid: &str, f: impl FnOnce(&mut Entry, u64) -> Result<R, String>) -> Result<R, String> {
         let now = now_ms();
         let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        let changed = ensure_today(entry, now);
-        let view = Self::to_view(entry, now);
+        let entry = map.entry(uid.to_owned()).or_default();
+        advance(entry, now);
+        let out = f(entry, now)?;
+        self.save(&map)?;
+        Ok(out)
+    }
+
+    /// Bản trước v0.2.2 lưu luật theo `id`: chuyển sang `uid`.
+    pub fn migrate(&self, identities: &[(String, String)]) -> Result<(), String> {
+        let mut map = lock(&self.entries);
+        let mut dirty = false;
+        for (id, uid) in identities {
+            if let Some(entry) = map.remove(id) {
+                map.entry(uid.clone()).or_insert(entry);
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.save(&map)?;
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, uid: &str) -> GuardView {
+        let now = now_ms();
+        let mut map = lock(&self.entries);
+        let entry = map.entry(uid.to_owned()).or_default();
+        let changed = advance(entry, now);
+        let view = to_view(entry, now);
         if changed {
             let _ = self.save(&map);
         }
         view
     }
 
-    pub fn telegram_creds(&self, tv_id: &str) -> Option<(String, String)> {
+    pub fn telegram_creds(&self, uid: &str) -> Option<(String, String)> {
         let map = lock(&self.entries);
-        let cfg = &map.get(tv_id)?.config;
+        let cfg = &map.get(uid)?.config;
         (!cfg.telegram_bot_token.is_empty() && !cfg.telegram_chat_id.is_empty())
             .then(|| (cfg.telegram_bot_token.clone(), cfg.telegram_chat_id.clone()))
     }
 
-    pub fn set_config(&self, tv_id: &str, cfg: GuardConfig) -> Result<GuardView, String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        let prev_tok = entry.config.telegram_bot_token.clone();
-        entry.config = cfg.sanitize(&prev_tok);
-        if let GuardState::Watching { ends_at_ms, .. } = entry.state {
-            let next_quiz_at_ms = entry
-                .config
-                .quiz_enabled
-                .then(|| now + u64::from(entry.config.quiz_interval_mins) * 60_000)
-                .map(|t| t.min(ends_at_ms));
-            entry.state = GuardState::Watching { ends_at_ms, next_quiz_at_ms };
-        }
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
+    pub fn set_config(&self, uid: &str, cfg: GuardConfig) -> Result<GuardView, String> {
+        let view = self.change(uid, |entry, now| {
+            let token = entry.config.telegram_bot_token.clone();
+            entry.config = cfg.sanitize(&token);
+            if let GuardState::Watching { ends_at_ms, .. } = entry.state {
+                let next_quiz_at_ms = next_quiz(&entry.config, now, ends_at_ms);
+                entry.state = GuardState::Watching { ends_at_ms, next_quiz_at_ms };
+            }
+            Ok(to_view(entry, now))
+        })?;
+        let map = lock(&self.entries);
+        let _ = tivi_core::write_private(&self.path.with_extension("bak"), &*map);
         Ok(view)
     }
 
-    pub fn start(&self, tv_id: &str) -> Result<GuardView, String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        if matches!(entry.state, GuardState::Locked { .. } | GuardState::QuizPending { .. })
-            || Self::effective_block(entry, now).is_some()
-        {
-            return Err("Tivi đang bị khóa hoặc chờ giải bài tập. Nhập mã PIN phụ huynh để mở khóa.".into());
-        }
-        let watch_ms = u64::from(entry.config.watch_mins) * 60_000;
-        let ends_at_ms = now + watch_ms;
-        let next_quiz_at_ms = entry
-            .config
-            .quiz_enabled
-            .then(|| now + u64::from(entry.config.quiz_interval_mins) * 60_000)
-            .filter(|t| *t <= ends_at_ms);
-        entry.state = GuardState::Watching { ends_at_ms, next_quiz_at_ms };
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        Ok(view)
+    pub fn start(&self, uid: &str) -> Result<GuardView, String> {
+        self.change(uid, |entry, now| {
+            if parent_secs(entry, now) > 0 {
+                return Err(PARENT_ON.into());
+            }
+            if !matches!(decide(entry, now), Decision::Open) {
+                return Err("Tivi đang bị khóa hoặc chờ giải bài tập. Nhập mã PIN phụ huynh để mở khóa.".into());
+            }
+            let secs = u64::from(entry.config.watch_mins) * 60;
+            watch_for(entry, now, secs);
+            Ok(to_view(entry, now))
+        })
     }
 
-    pub fn trigger_quiz_now(&self, tv_id: &str) -> Result<(GuardView, EnforceAction), String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        let watch_remaining_secs = match entry.state {
-            GuardState::Watching { ends_at_ms, .. } => ends_at_ms.saturating_sub(now) / 1000,
-            GuardState::QuizPending { watch_remaining_secs, .. } => watch_remaining_secs,
-            _ => u64::from(entry.config.watch_mins) * 60,
-        };
-        let question = generate_question(entry.config.grade, entry.config.subject);
-        entry.state = GuardState::QuizPending { question, watch_remaining_secs, extra_reward: false };
-        let action = EnforceAction {
-            tv_id: tv_id.to_owned(),
-            message: "Đến giờ giải 1 bài tập nhỏ để xem tiếp nhé!".into(),
-            kind: mode_to_kind(entry.config.enforce_mode),
-            notify: true,
-            telegram: None,
-        };
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        lock(&self.last_enforce).insert(tv_id.to_owned(), now);
-        Ok((view, action))
+    /// Ra một bài tập ngay. Giải đúng thì trở lại đúng việc đang làm: phiên cũ, hoặc không có phiên.
+    pub fn trigger_quiz_now(&self, uid: &str) -> Result<GuardView, String> {
+        self.change(uid, |entry, now| {
+            if parent_secs(entry, now) > 0 {
+                return Err(PARENT_ON.into());
+            }
+            if let Decision::Locked(b) = decide(entry, now) {
+                return Err(format!("Tivi đang khóa ({}), chưa ra bài tập được.", b.reason));
+            }
+            let (watch_remaining_secs, extra_reward, base_until_ms) = match entry.state {
+                GuardState::Watching { ends_at_ms, .. } => ((ends_at_ms - now).div_ceil(1000), false, None),
+                GuardState::QuizPending { watch_remaining_secs, extra_reward, base_until_ms, .. } => {
+                    (watch_remaining_secs, extra_reward, base_until_ms)
+                }
+                _ => (0, false, None),
+            };
+            let question = generate_question(entry.config.grade, entry.config.subject);
+            entry.state = GuardState::QuizPending { question, watch_remaining_secs, extra_reward, base_until_ms };
+            Ok(to_view(entry, now))
+        })
     }
 
-    /// Bé bấm "Con xin xem thêm" trên màn hình đỏ TV → hiện 1 bài tập, giải đúng sẽ cộng phút thưởng!
-    pub fn request_extra_time(&self, tv_id: &str) -> Result<GuardView, String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        if entry.today.extra_requests_used >= entry.config.extra_requests_per_day {
-            return Err("Hôm nay con đã dùng hết lượt xin xem thêm rồi.".into());
-        }
-        let question = generate_question(entry.config.grade, entry.config.subject);
-        entry.state = GuardState::QuizPending { question, watch_remaining_secs: 0, extra_reward: true };
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        Ok(view)
+    /// Bé bấm "Con xin xem thêm" trên tivi. Chỉ được khi hết giờ; khóa tay và giờ ngủ/học thì không.
+    pub fn request_extra_time(&self, uid: &str) -> Result<GuardView, String> {
+        self.change(uid, |entry, now| {
+            let Decision::Locked(Block { why: why @ (Why::Daily | Why::Session), until_ms, .. }) = decide(entry, now)
+            else {
+                return Err("Lúc này con chưa xin xem thêm được.".into());
+            };
+            if entry.today.extra_requests_used >= entry.config.extra_requests_per_day {
+                return Err("Hôm nay con đã dùng hết lượt xin xem thêm rồi.".into());
+            }
+            // Đang khóa vì hết phiên: thưởng bằng một phiên mới, không thả hẳn
+            let session =
+                why == Why::Session || matches!(entry.state, GuardState::Locked { until_ms, .. } if until_ms > now);
+            entry.state = GuardState::QuizPending {
+                question: generate_question(entry.config.grade, entry.config.subject),
+                watch_remaining_secs: if session { u64::from(entry.config.extra_request_bonus_mins) * 60 } else { 0 },
+                extra_reward: true,
+                base_until_ms: if why == Why::Session { until_ms } else { None },
+            };
+            Ok(to_view(entry, now))
+        })
     }
 
-    /// Thưởng thêm phút cho bé (+15p) và tự mở khóa nếu đang bị khóa do hết giờ.
-    pub fn add_bonus(&self, tv_id: &str, mins: u32) -> Result<GuardView, String> {
+    /// Bố mẹ thưởng thêm phút. Mở khóa cho đúng số phút đó, trừ khi đang trong giờ ngủ/học.
+    pub fn add_bonus(&self, uid: &str, mins: u32) -> Result<GuardView, String> {
         let mins = mins.clamp(1, 180);
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        entry.today.bonus_mins = entry.today.bonus_mins.saturating_add(mins);
-        entry.today.warned_10m = false;
-        entry.today.warned_2m = false;
-        entry.manual_lock = None;
-        if let GuardState::Watching { ends_at_ms, next_quiz_at_ms } = entry.state {
-            entry.state = GuardState::Watching { ends_at_ms: ends_at_ms + u64::from(mins) * 60_000, next_quiz_at_ms };
-        } else if matches!(entry.state, GuardState::Locked { .. }) {
-            entry.state = GuardState::Idle;
-        }
-        lock(&self.last_enforce).remove(tv_id);
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        Ok(view)
+        self.change(uid, |entry, now| {
+            add_daily_bonus(entry, now, mins);
+            let had_manual = entry.manual_lock.take().is_some();
+            let bonus = u64::from(mins) * 60;
+            let secs = match &entry.state {
+                GuardState::Watching { ends_at_ms, .. } => ends_at_ms.saturating_sub(now).div_ceil(1000) + bonus,
+                GuardState::Locked { resume_quiz: false, .. } => bonus,
+                GuardState::QuizPending { extra_reward: true, watch_remaining_secs: 1.., .. }
+                | GuardState::Locked { extra_reward: true, watch_remaining_secs: 1.., .. } => bonus,
+                GuardState::QuizPending { watch_remaining_secs: rem @ 1.., .. }
+                | GuardState::Locked { watch_remaining_secs: rem @ 1.., .. } => rem + bonus,
+                // Vừa gỡ khóa tay mà không có hạn mức nào khác canh thì canh bằng phiên
+                _ if had_manual && !entry.config.auto_daily => bonus,
+                _ => 0,
+            };
+            watch_for(entry, now, secs);
+            Ok(to_view(entry, now))
+        })
     }
 
     /// Chế độ Bố Mẹ xem (mặc định 120 phút): tạm miễn mọi giới hạn & không cộng giờ xem của con.
-    pub fn set_parent_mode(&self, tv_id: &str, enable: bool, mins: u32) -> Result<GuardView, String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        if enable {
-            let dur = u64::from(mins.clamp(15, 480)) * 60_000;
-            entry.parent_mode_until_ms = Some(now + dur);
-            entry.manual_lock = None;
-            entry.state = GuardState::Idle;
-            lock(&self.last_enforce).remove(tv_id);
-        } else {
-            entry.parent_mode_until_ms = None;
-        }
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        Ok(view)
-    }
-
-    /// Khóa TV ngay lập tức hoặc bắn cảnh báo đỏ tức thì lên TV (vd: "🍚 Ra ăn cơm").
-    pub fn lock_now(
-        &self,
-        tv_id: &str,
-        message: &str,
-        mins: Option<u32>,
-    ) -> Result<(GuardView, EnforceAction), String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        entry.parent_mode_until_ms = None;
-        let msg: String = message.trim().chars().take(160).collect();
-        let msg = if msg.is_empty() { entry.config.message.clone() } else { msg };
-        let until_ms = mins.filter(|m| *m > 0).map(|m| now + u64::from(m.min(480)) * 60_000);
-        entry.manual_lock =
-            Some(ManualLock { message: msg.clone(), reason: "Bố mẹ vừa khóa TV".into(), until_ms });
-        entry.state = GuardState::Idle;
-        let action = EnforceAction {
-            tv_id: tv_id.to_owned(),
-            message: msg,
-            kind: mode_to_kind(entry.config.enforce_mode),
-            notify: true,
-            telegram: None,
-        };
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        lock(&self.last_enforce).insert(tv_id.to_owned(), now);
-        Ok((view, action))
-    }
-
-    pub fn stop(&self, tv_id: &str) -> Result<GuardView, String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        entry.state = GuardState::Idle;
-        entry.manual_lock = None;
-        // Nếu đang bị khóa bởi lịch ngủ/học hoặc hết hạn mức ngày, bật tạm chế độ Bố Mẹ xem 30p để mở khóa thực sự
-        if Self::effective_block(entry, now).is_some() {
-            entry.parent_mode_until_ms = Some(now + 30 * 60_000);
-        }
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        lock(&self.last_enforce).remove(tv_id);
-        Ok(view)
-    }
-
-    pub fn answer(&self, tv_id: &str, choice: usize) -> Result<(AnswerResult, Option<EnforceAction>), String> {
-        let now = now_ms();
-        let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
-        let (question, watch_remaining_secs, extra_reward) = match &entry.state {
-            GuardState::QuizPending { question, watch_remaining_secs, extra_reward } => {
-                (question.clone(), *watch_remaining_secs, *extra_reward)
-            }
-            _ => return Err("Hiện không có bài tập nào đang chờ giải.".into()),
-        };
-        let expected = question.options.get(question.correct_index).cloned().unwrap_or_default();
-        let mut action = None;
-        let mut bonus_granted = 0;
-        let correct = choice == question.correct_index;
-        if correct {
-            if extra_reward {
-                bonus_granted = entry.config.extra_request_bonus_mins;
-                entry.today.extra_requests_used += 1;
-                entry.today.bonus_mins = entry.today.bonus_mins.saturating_add(bonus_granted);
-                entry.today.warned_10m = false;
-                entry.today.warned_2m = false;
+    pub fn set_parent_mode(&self, uid: &str, enable: bool, mins: u32) -> Result<GuardView, String> {
+        self.change(uid, |entry, now| {
+            entry.parent_mode_until_ms = enable.then(|| now + u64::from(mins.clamp(15, 480)) * 60_000);
+            if enable {
                 entry.manual_lock = None;
                 entry.state = GuardState::Idle;
-            } else if watch_remaining_secs == 0 {
-                entry.state = GuardState::Idle;
-            } else {
-                let ends_at_ms = now + watch_remaining_secs * 1000;
-                let next_quiz_at_ms = entry
-                    .config
-                    .quiz_enabled
-                    .then(|| now + u64::from(entry.config.quiz_interval_mins) * 60_000)
-                    .filter(|t| *t <= ends_at_ms);
-                entry.state = GuardState::Watching { ends_at_ms, next_quiz_at_ms };
             }
-            entry.daily_quiz_secs = 0;
-            lock(&self.last_enforce).remove(tv_id);
-        } else {
-            let penalty = entry.config.quiz_penalty_mins;
-            let until_ms = now + u64::from(penalty) * 60_000;
-            let msg = format!("Trả lời chưa đúng! Khóa thêm {penalty} phút rồi thử lại nhé.");
-            entry.state = GuardState::Locked {
-                until_ms,
-                reason: format!("Trả lời sai · Đáp án đúng: {expected}"),
-                message: msg.clone(),
-                resume_quiz: true,
-                watch_remaining_secs,
-                extra_reward,
-            };
-            action = Some(EnforceAction {
-                tv_id: tv_id.to_owned(),
-                message: msg,
-                kind: mode_to_kind(entry.config.enforce_mode),
-                notify: true,
-                telegram: None,
-            });
-            lock(&self.last_enforce).insert(tv_id.to_owned(), now);
-        }
-        let view = Self::to_view(entry, now);
-        self.save(&map)?;
-        Ok((AnswerResult { correct, expected, bonus_granted, view }, action))
+            Ok(to_view(entry, now))
+        })
     }
 
-    pub fn is_blocked(&self, tv_id: &str) -> Option<String> {
+    /// Bố mẹ khóa tay, có thể kèm lời nhắn (vd: "🍚 Ra ăn cơm"). Phiên đang chạy vẫn được giữ.
+    pub fn lock_now(&self, uid: &str, message: &str, mins: Option<u32>) -> Result<GuardView, String> {
+        let message: String = message.trim().chars().take(160).collect();
+        self.change(uid, |entry, now| {
+            entry.parent_mode_until_ms = None;
+            entry.manual_lock = Some(ManualLock {
+                message: if message.is_empty() { entry.config.message.clone() } else { message },
+                reason: "Bố mẹ vừa khóa TV".into(),
+                until_ms: mins.filter(|m| *m > 0).map(|m| now + u64::from(m.min(480)) * 60_000),
+            });
+            Ok(to_view(entry, now))
+        })
+    }
+
+    pub fn stop(&self, uid: &str) -> Result<GuardView, String> {
+        self.change(uid, |entry, now| {
+            entry.state = GuardState::Idle;
+            entry.manual_lock = None;
+            // Còn bị khóa bởi giờ ngủ/học hoặc hạn mức ngày: bật tạm chế độ Bố Mẹ xem 30 phút
+            if !matches!(decide(entry, now), Decision::Open) {
+                entry.parent_mode_until_ms = Some(now + 30 * 60_000);
+            }
+            Ok(to_view(entry, now))
+        })
+    }
+
+    pub fn answer(&self, uid: &str, choice: usize) -> Result<AnswerResult, String> {
+        self.change(uid, |entry, now| {
+            let (
+                Decision::Quiz,
+                GuardState::QuizPending { question, watch_remaining_secs, extra_reward, base_until_ms },
+            ) = (decide(entry, now), entry.state.clone())
+            else {
+                return Err("Hiện không có bài tập nào đang chờ giải.".into());
+            };
+            let expected = question.options.get(question.correct_index).cloned().unwrap_or_default();
+            let correct = choice == question.correct_index;
+            let mut bonus_granted = 0;
+            if correct {
+                if extra_reward {
+                    bonus_granted = entry.config.extra_request_bonus_mins;
+                    entry.today.extra_requests_used += 1;
+                    add_daily_bonus(entry, now, bonus_granted);
+                }
+                entry.daily_quiz_secs = 0;
+                watch_for(entry, now, watch_remaining_secs);
+            } else {
+                let penalty = entry.config.quiz_penalty_mins;
+                entry.state = GuardState::Locked {
+                    until_ms: now + u64::from(penalty) * 60_000,
+                    reason: format!("Trả lời sai · Đáp án đúng: {expected}"),
+                    message: format!("Trả lời chưa đúng! Khóa thêm {penalty} phút rồi thử lại nhé."),
+                    resume_quiz: true,
+                    watch_remaining_secs,
+                    extra_reward,
+                    base_until_ms,
+                };
+            }
+            Ok(AnswerResult { correct, expected, bonus_granted, view: to_view(entry, now) })
+        })
+    }
+
+    /// Lời nhắn khi đang khóa hoặc chờ giải bài; None khi được xem.
+    pub fn is_blocked(&self, uid: &str) -> Option<String> {
         let now = now_ms();
         let map = lock(&self.entries);
-        let entry = map.get(tv_id)?;
-        match &entry.state {
-            GuardState::QuizPending { .. } => {
-                return Some("Tivi đang tạm khóa để giải bài tập. Giải đúng để xem tiếp!".into());
-            }
-            GuardState::Locked { until_ms, message, .. } if *until_ms > now => {
-                let secs = (until_ms - now) / 1000;
-                return Some(format!("{message} (Còn {:02}:{:02})", secs / 60, secs % 60));
-            }
-            _ => {}
+        match decide(map.get(uid)?, now) {
+            Decision::Open => None,
+            Decision::Quiz => Some("Tivi đang tạm khóa để giải bài tập. Giải đúng để xem tiếp!".into()),
+            Decision::Locked(b) => Some(match b.until_ms.map(|u| u.saturating_sub(now) / 1000) {
+                Some(secs) => format!("{} (Còn {:02}:{:02})", b.message, secs / 60, secs % 60),
+                None => b.message,
+            }),
         }
-        if let Some((_, msg, secs, indefinite)) = Self::effective_block(entry, now) {
-            return Some(if indefinite { msg } else { format!("{msg} (Còn {:02}:{:02})", secs / 60, secs % 60) });
-        }
-        None
     }
 
-    pub fn report(&self, tv_id: &str) -> ReportView {
+    pub fn report(&self, uid: &str) -> ReportView {
         let now = now_ms();
         let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        ensure_today(entry, now);
+        let entry = map.entry(uid.to_owned()).or_default();
+        advance(entry, now);
         let (_, is_weekend, _) = vn_clock(now);
         let limit_mins = daily_limit_mins(&entry.config, is_weekend, entry.today.bonus_mins);
 
@@ -915,7 +1060,7 @@ impl GuardStore {
             .map(|(app, secs)| AppUsage { app, mins: ((secs + 30) / 60) as u32 })
             .filter(|a| a.mins > 0)
             .collect();
-        apps.sort_by(|a, b| b.mins.cmp(&a.mins));
+        apps.sort_by_key(|a| std::cmp::Reverse(a.mins));
         apps.truncate(12);
 
         ReportView {
@@ -927,280 +1072,167 @@ impl GuardStore {
         }
     }
 
-    fn make_telegram(
-        entry: &Entry,
-        tv_id: &str,
-        now: u64,
-        last_tg: &mut HashMap<String, u64>,
-        text: String,
-    ) -> Option<(String, String, String)> {
-        if entry.config.telegram_bot_token.is_empty() || entry.config.telegram_chat_id.is_empty() {
-            return None;
-        }
-        if now.saturating_sub(*last_tg.get(tv_id).unwrap_or(&0)) < TELEGRAM_DEBOUNCE_MS {
-            return None;
-        }
-        last_tg.insert(tv_id.to_owned(), now);
-        Some((entry.config.telegram_bot_token.clone(), entry.config.telegram_chat_id.clone(), text))
-    }
-
-    /// Gọi mỗi 3 giây cho từng TV từ vòng giám sát thực tế (đếm giờ, nhắc 10p/2p, kéo về màn đỏ/KidTiVi nhanh).
-    pub fn observe_tv(
-        &self,
-        tv_id: &str,
-        tv_name: &str,
-        online: bool,
-        power_on: bool,
-        fg_app: Option<&str>,
-        elapsed_secs: u64,
-    ) -> Option<EnforceAction> {
-        let now = now_ms();
+    /// Gọi vài giây một lần cho từng tivi: đếm giờ, nhắc trước, và khóa khi cần.
+    pub fn observe(&self, uid: &str, seen: Seen<'_>, elapsed_secs: u64, now: u64) -> Option<EnforceAction> {
         let mut map = lock(&self.entries);
-        let entry = map.entry(tv_id.to_owned()).or_default();
-        let mut dirty = ensure_today(entry, now);
-
-        if let Some(u) = entry.parent_mode_until_ms {
-            if now >= u {
-                entry.parent_mode_until_ms = None;
-                dirty = true;
-            } else {
-                if dirty {
-                    let _ = self.save(&map);
-                }
-                return None;
-            }
-        }
-        if let Some(m) = &entry.manual_lock {
-            if m.until_ms.is_some_and(|u| now >= u) {
-                entry.manual_lock = None;
-                dirty = true;
-            }
-        }
-        if !online || !power_on {
-            if dirty {
-                let _ = self.save(&map);
-            }
-            return None;
-        }
-
-        let app_name = fg_app.unwrap_or("tv");
-        let is_browser = BROWSER_APP_IDS.contains(&app_name);
-        let is_excluded = entry.config.excluded_apps.iter().any(|a| a == app_name);
-        if is_excluded {
-            if dirty {
-                let _ = self.save(&map);
-            }
-            return None;
-        }
-
-        // 1) Nếu đang bị khóa hoặc chờ bài tập mà TV mở app khác trình duyệt -> kéo về màn đỏ ngay (2–3s)
-        let locked_msg = match &entry.state {
-            GuardState::QuizPending { .. } => Some("Hãy giải xong bài tập để xem tiếp nhé!".to_owned()),
-            GuardState::Locked { until_ms, message, .. } if *until_ms > now => Some(message.clone()),
-            _ => Self::effective_block(entry, now).map(|(_, msg, _, _)| msg),
-        };
-        if let Some(msg) = locked_msg {
-            let mut last = lock(&self.last_enforce);
-            let interval = if fg_app.is_some() && !is_browser { FAST_REENFORCE_MS } else { REENFORCE_MS };
-            if !is_browser && now.saturating_sub(*last.get(tv_id).unwrap_or(&0)) >= interval {
-                last.insert(tv_id.to_owned(), now);
-                entry.today.overtime_attempts += 1;
-                let mut last_tg = lock(&self.last_telegram);
-                let tg = Self::make_telegram(
-                    entry,
-                    tv_id,
-                    now,
-                    &mut last_tg,
-                    format!(
-                        "🚨 [{tv_name}] Bé vừa cố mở TV ({app_name}) trong lúc đang khóa! (Lần {} hôm nay)",
-                        entry.today.overtime_attempts
-                    ),
-                );
-                let kind = mode_to_kind(entry.config.enforce_mode);
-                let _ = self.save(&map);
-                return Some(EnforceAction {
-                    tv_id: tv_id.to_owned(),
-                    message: msg,
-                    kind,
-                    notify: false,
-                    telegram: tg,
-                });
-            }
-            if dirty {
-                let _ = self.save(&map);
-            }
-            return None;
-        }
-
-        // 2) Khóa YouTube gốc -> tự chuyển sang KidTiVi trong 2–3 giây
-        if entry.config.lock_youtube_to_kidtv && app_name == "youtube.leanback.v4" {
-            let mut last = lock(&self.last_enforce);
-            if now.saturating_sub(*last.get(tv_id).unwrap_or(&0)) >= FAST_REENFORCE_MS {
-                last.insert(tv_id.to_owned(), now);
-                return Some(EnforceAction {
-                    tv_id: tv_id.to_owned(),
-                    message: "Đang chuyển sang Kênh sạch KidTiVi!".into(),
-                    kind: EnforceKind::KidTv,
-                    notify: true,
-                    telegram: None,
-                });
-            }
-        }
-
-        // 3) Tự động đếm giờ xem hàng ngày + nhắc trước 10p & 2p + bài tập định kỳ
-        if entry.config.auto_daily && !is_browser {
-            entry.today.used_secs += elapsed_secs;
-            *entry.today.app_secs.entry(app_name.to_owned()).or_default() += elapsed_secs;
+        let entry = map.entry(uid.to_owned()).or_default();
+        let mut all = lock(&self.live);
+        let live = all.entry(uid.to_owned()).or_default();
+        let mut dirty = advance(entry, now);
+        // Chỉ LG hiện được đề bài; tivi khác thì bỏ qua để bé không bị kẹt
+        if let (true, GuardState::QuizPending { watch_remaining_secs, .. }) = (seen.brand != Brand::Lg, &entry.state) {
+            let secs = *watch_remaining_secs;
+            watch_for(entry, now, secs);
             dirty = true;
-
-            let (_, is_weekend, _) = vn_clock(now);
-            let limit_secs = u64::from(daily_limit_mins(&entry.config, is_weekend, entry.today.bonus_mins)) * 60;
-            let rem_secs = limit_secs.saturating_sub(entry.today.used_secs);
-
-            if rem_secs == 0 {
-                let used_m = (entry.today.used_secs / 60) as u32;
-                let msg = format!("Con đã xem đủ {used_m} phút hôm nay rồi! Nghỉ mắt thôi nào.");
-                let mut last_tg = lock(&self.last_telegram);
-                let tg = Self::make_telegram(entry, tv_id, now, &mut last_tg, format!("⏰ [{tv_name}] {msg}"));
-                let kind = mode_to_kind(entry.config.enforce_mode);
-                let _ = self.save(&map);
-                lock(&self.last_enforce).insert(tv_id.to_owned(), now);
-                return Some(EnforceAction { tv_id: tv_id.to_owned(), message: msg, kind, notify: true, telegram: tg });
-            }
-
-            if entry.config.warn_2m && !entry.today.warned_2m && rem_secs <= 120 {
-                entry.today.warned_2m = true;
-                let _ = self.save(&map);
-                return Some(EnforceAction {
-                    tv_id: tv_id.to_owned(),
-                    message: "⏰ Còn 2 phút nữa sẽ hết giờ xem TV hôm nay nhé!".into(),
-                    kind: EnforceKind::ToastOnly,
-                    notify: true,
-                    telegram: None,
-                });
-            }
-            if entry.config.warn_10m && !entry.today.warned_10m && rem_secs <= 600 && rem_secs > 120 {
-                entry.today.warned_10m = true;
-                let _ = self.save(&map);
-                return Some(EnforceAction {
-                    tv_id: tv_id.to_owned(),
-                    message: "⏰ Còn 10 phút nữa hết giờ xem TV hôm nay!".into(),
-                    kind: EnforceKind::ToastOnly,
-                    notify: true,
-                    telegram: None,
-                });
-            }
-
-            if entry.config.quiz_enabled && matches!(entry.state, GuardState::Idle) {
-                entry.daily_quiz_secs += elapsed_secs;
-                let interval_secs = u64::from(entry.config.quiz_interval_mins) * 60;
-                if entry.daily_quiz_secs >= interval_secs {
-                    entry.daily_quiz_secs = 0;
-                    let question = generate_question(entry.config.grade, entry.config.subject);
-                    entry.state = GuardState::QuizPending { question, watch_remaining_secs: 0, extra_reward: false };
-                    let kind = mode_to_kind(entry.config.enforce_mode);
-                    let _ = self.save(&map);
-                    lock(&self.last_enforce).insert(tv_id.to_owned(), now);
-                    return Some(EnforceAction {
-                        tv_id: tv_id.to_owned(),
-                        message: "Đến giờ giải 1 bài tập nhỏ để xem tiếp nhé!".into(),
-                        kind,
-                        notify: true,
-                        telegram: None,
-                    });
-                }
-            }
         }
-
+        let action = match decide(entry, now) {
+            Decision::Open => {
+                (live.kind, live.settled) = (None, false);
+                count(entry, live, seen, elapsed_secs, now, &mut dirty)
+            }
+            Decision::Quiz => {
+                let kind = kind_for(seen.brand, entry.config.enforce_mode, true);
+                hold(entry, live, seen, kind, "Hãy giải xong bài tập để xem tiếp nhé!", false, now, &mut dirty)
+            }
+            Decision::Locked(b) => {
+                let kind = kind_for(seen.brand, entry.config.enforce_mode, b.why == Why::Penalty);
+                let timed_out = matches!(b.why, Why::Daily | Why::Session);
+                hold(entry, live, seen, kind, &b.message, timed_out, now, &mut dirty)
+            }
+        };
+        drop(all);
         if dirty {
             let _ = self.save(&map);
         }
-        None
+        action
     }
 
-    /// Gọi mỗi giây bởi tác vụ nền để cập nhật đồng hồ phiên và hết giờ phạt.
-    pub fn tick(&self) -> Vec<EnforceAction> {
+    /// Gọi mỗi giây để hết giờ phiên, giờ phạt, chế độ Bố Mẹ xem đúng lúc kể cả khi tivi đang tắt.
+    pub fn tick(&self) {
         let now = now_ms();
         let mut map = lock(&self.entries);
-        let mut last = lock(&self.last_enforce);
-        let mut actions = Vec::new();
-        let mut dirty = false;
-
-        for (tv_id, entry) in map.iter_mut() {
-            if ensure_today(entry, now) {
-                dirty = true;
-            }
-            match entry.state.clone() {
-                GuardState::Idle => {}
-                GuardState::Watching { ends_at_ms, next_quiz_at_ms } => {
-                    if let Some(quiz_at) = next_quiz_at_ms {
-                        if now >= quiz_at && (now < ends_at_ms || quiz_at == ends_at_ms) {
-                            let rem = ends_at_ms.saturating_sub(now) / 1000;
-                            let question = generate_question(entry.config.grade, entry.config.subject);
-                            entry.state =
-                                GuardState::QuizPending { question, watch_remaining_secs: rem, extra_reward: false };
-                            actions.push(EnforceAction {
-                                tv_id: tv_id.clone(),
-                                message: "Đến giờ giải 1 bài tập nhỏ để xem tiếp nhé!".into(),
-                                kind: mode_to_kind(entry.config.enforce_mode),
-                                notify: true,
-                                telegram: None,
-                            });
-                            last.insert(tv_id.clone(), now);
-                            dirty = true;
-                            continue;
-                        }
-                    }
-                    if now >= ends_at_ms {
-                        let until_ms = now + u64::from(entry.config.lock_mins) * 60_000;
-                        let msg = entry.config.message.clone();
-                        entry.state = GuardState::Locked {
-                            until_ms,
-                            reason: "Hết giờ xem tivi".into(),
-                            message: msg.clone(),
-                            resume_quiz: false,
-                            watch_remaining_secs: 0,
-                            extra_reward: false,
-                        };
-                        let mut last_tg = lock(&self.last_telegram);
-                        let tg = Self::make_telegram(
-                            entry,
-                            tv_id,
-                            now,
-                            &mut last_tg,
-                            format!("⏰ Hết giờ hẹn xem TV: {msg}"),
-                        );
-                        actions.push(EnforceAction {
-                            tv_id: tv_id.clone(),
-                            message: msg,
-                            kind: mode_to_kind(entry.config.enforce_mode),
-                            notify: true,
-                            telegram: tg,
-                        });
-                        last.insert(tv_id.clone(), now);
-                        dirty = true;
-                    }
-                }
-                GuardState::QuizPending { .. } => {}
-                GuardState::Locked { until_ms, resume_quiz, watch_remaining_secs, extra_reward, .. } => {
-                    if now >= until_ms {
-                        if resume_quiz {
-                            let question = generate_question(entry.config.grade, entry.config.subject);
-                            entry.state = GuardState::QuizPending { question, watch_remaining_secs, extra_reward };
-                        } else {
-                            entry.state = GuardState::Idle;
-                            last.remove(tv_id);
-                        }
-                        dirty = true;
-                    }
-                }
-            }
-        }
-        if dirty {
+        let changed = map.values_mut().fold(false, |any, entry| advance(entry, now) | any);
+        if changed {
             let _ = self.save(&map);
         }
-        actions
     }
+}
+
+/// Tivi đang bị khóa: làm gì để giữ khóa ở lần nhìn này.
+#[allow(clippy::too_many_arguments)]
+fn hold(
+    entry: &mut Entry,
+    live: &mut Live,
+    seen: Seen<'_>,
+    kind: EnforceKind,
+    message: &str,
+    timed_out: bool,
+    now: u64,
+    dirty: &mut bool,
+) -> Option<EnforceAction> {
+    if !seen.power? {
+        (live.kind, live.settled) = (Some(kind), true);
+        return None;
+    }
+    if seen.app.is_some_and(|app| entry.config.excluded_apps.iter().any(|a| a == app)) {
+        return None;
+    }
+    let in_browser = seen.app.is_none_or(|a| BROWSER_APP_IDS.contains(&a));
+    if kind == EnforceKind::TvScreen && in_browser && seen.page == Some(Page::Lock) {
+        (live.kind, live.settled) = (Some(kind), true);
+        return None;
+    }
+    let fresh = live.kind != Some(kind);
+    let attempt = !fresh && live.settled;
+    // Chờ đủ lâu để trình duyệt tivi mở xong, hoặc tivi tắt xong
+    let wait = match (attempt, kind) {
+        (true, _) => ATTEMPT_MS,
+        (_, EnforceKind::TvScreen) if !in_browser => FAST_REENFORCE_MS,
+        _ => REENFORCE_MS,
+    };
+    if !fresh && now.saturating_sub(live.last_enforce) < wait {
+        return None;
+    }
+    (live.kind, live.settled, live.last_enforce) = (Some(kind), false, now);
+    let name = seen.name;
+    let telegram = if attempt {
+        entry.today.overtime_attempts += 1;
+        *dirty = true;
+        let app = seen.app.map(|a| format!(" ({a})")).unwrap_or_default();
+        let n = entry.today.overtime_attempts;
+        telegram(entry, live, now, format!("🚨 [{name}] Bé vừa cố mở TV{app} trong lúc đang khóa! (Lần {n} hôm nay)"))
+    } else if fresh && timed_out {
+        telegram(entry, live, now, format!("⏰ [{name}] {message}"))
+    } else {
+        None
+    };
+    Some(EnforceAction { message: message.to_owned(), kind, notify: fresh, telegram })
+}
+
+/// Tivi đang được xem: đếm giờ, nhắc trước, ra bài tập, chuyển YouTube sang KidTiVi.
+fn count(
+    entry: &mut Entry,
+    live: &mut Live,
+    seen: Seen<'_>,
+    elapsed_secs: u64,
+    now: u64,
+    dirty: &mut bool,
+) -> Option<EnforceAction> {
+    if seen.power != Some(true) || parent_secs(entry, now) > 0 {
+        return None;
+    }
+    let app = seen.app.unwrap_or("tv");
+    if entry.config.excluded_apps.iter().any(|a| a == app) {
+        return None;
+    }
+    let in_browser = seen.app.is_none_or(|a| BROWSER_APP_IDS.contains(&a));
+    let app = match seen.page {
+        Some(Page::Lock) if in_browser => return None, // đang ở trang "được phép xem", chưa xem gì
+        Some(Page::Kid) if in_browser => "KidTiVi",
+        _ => app,
+    };
+    let toast =
+        |message: &str, kind| Some(EnforceAction { message: message.to_owned(), kind, notify: true, telegram: None });
+    if entry.config.lock_youtube_to_kidtv
+        && app == "youtube.leanback.v4"
+        && now.saturating_sub(live.last_enforce) >= FAST_REENFORCE_MS
+    {
+        live.last_enforce = now;
+        return toast("Đang chuyển sang Kênh sạch KidTiVi!", EnforceKind::KidTv);
+    }
+    if !entry.config.auto_daily {
+        return None;
+    }
+    entry.today.used_secs += elapsed_secs;
+    *entry.today.app_secs.entry(app.to_owned()).or_default() += elapsed_secs;
+    *dirty = true;
+
+    let (_, is_weekend, _) = vn_clock(now);
+    let left = daily_limit_secs(entry, is_weekend).saturating_sub(entry.today.used_secs);
+    if left == 0 {
+        return None; // lần nhìn sau `decide` sẽ khóa
+    }
+    if entry.config.warn_2m && !entry.today.warned_2m && left <= 120 {
+        entry.today.warned_2m = true;
+        return toast("⏰ Còn 2 phút nữa sẽ hết giờ xem TV hôm nay nhé!", EnforceKind::ToastOnly);
+    }
+    if entry.config.warn_10m && !entry.today.warned_10m && left <= 600 && left > 120 {
+        entry.today.warned_10m = true;
+        return toast("⏰ Còn 10 phút nữa hết giờ xem TV hôm nay!", EnforceKind::ToastOnly);
+    }
+    if entry.config.quiz_enabled && seen.brand == Brand::Lg && matches!(entry.state, GuardState::Idle) {
+        entry.daily_quiz_secs += elapsed_secs;
+        if entry.daily_quiz_secs >= u64::from(entry.config.quiz_interval_mins) * 60 {
+            entry.daily_quiz_secs = 0;
+            entry.state = GuardState::QuizPending {
+                question: generate_question(entry.config.grade, entry.config.subject),
+                watch_remaining_secs: 0,
+                extra_reward: false,
+                base_until_ms: None,
+            };
+        }
+    }
+    None
 }
 
 pub fn generate_question(grade: u8, subject: Subject) -> QuizQuestion {
@@ -1463,6 +1495,7 @@ fn en_bank(grade: u8) -> &'static [BankItem] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn windows_handle_overnight() {
@@ -1479,5 +1512,217 @@ mod tests {
         let ms = 1_798_304_400_000u64;
         let (date, weekend, mins) = vn_clock(ms);
         assert_eq!((date.as_str(), weekend, mins), ("2026-12-27", true, 0));
+    }
+
+    const TV: &str = "lg:thu";
+
+    fn store(name: &str, config: serde_json::Value) -> GuardStore {
+        let dir = std::env::temp_dir().join(format!("tivi-guard-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = GuardStore::open(&dir).unwrap();
+        store.set_config(TV, serde_json::from_value(config).unwrap()).unwrap();
+        store
+    }
+
+    impl GuardStore {
+        fn edit(&self, f: impl FnOnce(&mut Entry)) {
+            f(lock(&self.entries).get_mut(TV).unwrap());
+        }
+
+        fn right(&self) -> usize {
+            match &lock(&self.entries)[TV].state {
+                GuardState::QuizPending { question, .. } => question.correct_index,
+                other => panic!("không có bài tập: {other:?}"),
+            }
+        }
+
+        /// Đưa phiên hoặc giờ khóa hiện tại tới lúc hết.
+        fn expire(&self) {
+            self.edit(|e| match &mut e.state {
+                GuardState::Watching { ends_at_ms, next_quiz_at_ms } => {
+                    *ends_at_ms = now_ms();
+                    *next_quiz_at_ms = next_quiz_at_ms.map(|_| now_ms());
+                }
+                GuardState::Locked { until_ms, .. } => *until_ms = now_ms(),
+                other => panic!("không có gì để hết giờ: {other:?}"),
+            });
+        }
+
+        fn phase(&self) -> &'static str {
+            match self.get(TV).state {
+                PublicState::Idle => "idle",
+                PublicState::Watching { .. } => "watching",
+                PublicState::QuizPending { .. } => "quiz",
+                PublicState::Locked { .. } => "locked",
+            }
+        }
+
+        fn used(&self) -> u64 {
+            self.get(TV).daily.used_secs
+        }
+
+        fn attempts(&self) -> u32 {
+            self.get(TV).daily.overtime_attempts
+        }
+    }
+
+    fn lg(app: &str) -> Seen<'_> {
+        Seen { name: "LG", brand: Brand::Lg, power: Some(true), app: Some(app), page: None }
+    }
+
+    fn samsung(power: Option<bool>) -> Seen<'static> {
+        Seen { name: "Samsung", brand: Brand::Samsung, power, app: None, page: None }
+    }
+
+    const BROWSER: &str = "com.webos.app.browser";
+
+    #[test]
+    fn child_cannot_undo_a_manual_lock() {
+        let s = store("tay", json!({}));
+        s.lock_now(TV, "Ăn cơm", None).unwrap();
+        assert!(matches!(s.get(TV).state, PublicState::Locked { can_extra: false, .. }));
+        assert!(s.request_extra_time(TV).is_err());
+        assert_eq!(s.phase(), "locked");
+    }
+
+    #[test]
+    fn extra_time_after_a_session_is_limited() {
+        let s = store("xin", json!({"extra_request_bonus_mins": 15}));
+        s.start(TV).unwrap();
+        s.expire();
+        assert_eq!(s.phase(), "locked");
+        s.request_extra_time(TV).unwrap();
+        let res = s.answer(TV, s.right()).unwrap();
+        assert!(res.correct);
+        let PublicState::Watching { remaining_secs, .. } = res.view.state else {
+            panic!("phải là phiên có hạn")
+        };
+        assert!((890..=900).contains(&remaining_secs), "{remaining_secs}");
+        s.expire();
+        assert_eq!(s.phase(), "locked");
+    }
+
+    #[test]
+    fn quiz_at_session_end_does_not_skip_the_lock() {
+        let s = store("trung", json!({"watch_mins": 5, "quiz_enabled": true, "quiz_interval_mins": 5}));
+        s.start(TV).unwrap();
+        s.expire();
+        assert_eq!(s.phase(), "locked");
+    }
+
+    #[test]
+    fn bonus_always_gives_the_minutes() {
+        let s = store("thuong", json!({"auto_daily": true, "weekday_limit_mins": 60, "weekend_limit_mins": 60}));
+        s.edit(|e| e.today.used_secs = 100 * 60);
+        assert_eq!(s.phase(), "locked");
+        let v = s.add_bonus(TV, 15).unwrap();
+        assert!(matches!(v.state, PublicState::Idle));
+        assert_eq!(v.daily.remaining_mins, 15);
+    }
+
+    #[test]
+    fn quiz_now_keeps_the_previous_state() {
+        let s = store("ngay", json!({"auto_daily": true}));
+        s.trigger_quiz_now(TV).unwrap();
+        assert!(matches!(s.answer(TV, s.right()).unwrap().view.state, PublicState::Idle));
+    }
+
+    #[test]
+    fn wrong_answer_locks_then_asks_again() {
+        let s = store("sai", json!({"quiz_penalty_mins": 1}));
+        s.trigger_quiz_now(TV).unwrap();
+        assert!(!s.answer(TV, (s.right() + 1) % 4).unwrap().correct);
+        assert_eq!(s.phase(), "locked");
+        s.expire();
+        assert_eq!(s.phase(), "quiz");
+    }
+
+    #[test]
+    fn parent_mode_wins_and_blocks_sessions() {
+        let s = store("bome", json!({"auto_daily": true}));
+        s.set_parent_mode(TV, true, 120).unwrap();
+        assert!(s.start(TV).is_err());
+        s.observe(TV, lg("netflix"), 60, now_ms());
+        assert_eq!(s.used(), 0);
+    }
+
+    #[test]
+    fn browser_and_kidtv_are_counted() {
+        let s = store("dem", json!({"auto_daily": true}));
+        s.observe(TV, lg(BROWSER), 10, now_ms());
+        s.observe(TV, Seen { page: Some(Page::Kid), ..lg(BROWSER) }, 10, now_ms());
+        assert_eq!(s.used(), 20);
+        s.observe(TV, Seen { page: Some(Page::Lock), ..lg(BROWSER) }, 10, now_ms());
+        assert_eq!(s.used(), 20);
+        assert_eq!(lock(&s.entries)[TV].today.app_secs["KidTiVi"], 10);
+    }
+
+    #[test]
+    fn unknown_or_off_power_is_neither_counted_nor_locked() {
+        let s = store("nguon", json!({"auto_daily": true}));
+        s.observe(TV, samsung(None), 10, now_ms());
+        s.observe(TV, samsung(Some(false)), 10, now_ms());
+        assert_eq!(s.used(), 0);
+        s.lock_now(TV, "", None).unwrap();
+        assert!(s.observe(TV, samsung(None), 3, now_ms()).is_none());
+    }
+
+    #[test]
+    fn browser_is_pulled_back_and_the_lock_page_is_left_alone() {
+        let s = store("keo", json!({}));
+        s.lock_now(TV, "", None).unwrap();
+        let t = now_ms();
+        assert_eq!(s.observe(TV, lg("netflix"), 3, t).unwrap().kind, EnforceKind::TvScreen);
+        // Trang khóa đã hiện: để yên, không tính là cố mở
+        let page = Seen { page: Some(Page::Lock), ..lg(BROWSER) };
+        for i in 1..20 {
+            assert!(s.observe(TV, page, 3, t + i * 3000).is_none());
+        }
+        assert_eq!(s.attempts(), 0);
+        // Bé sang trang web khác trong trình duyệt: kéo về và tính một lần
+        let again = s.observe(TV, lg(BROWSER), 3, t + 70_000).unwrap();
+        assert!(!again.notify);
+        assert_eq!(s.attempts(), 1);
+        assert!(s.observe(TV, lg(BROWSER), 3, t + 73_000).is_none());
+    }
+
+    #[test]
+    fn power_off_counts_only_real_attempts() {
+        let s = store("samsung", json!({}));
+        s.lock_now(TV, "", None).unwrap();
+        let t = now_ms();
+        // Màn hình đỏ không mở được trên Samsung: tắt tivi thay thế
+        assert_eq!(s.observe(TV, samsung(Some(true)), 3, t).unwrap().kind, EnforceKind::PowerOff);
+        assert!(s.observe(TV, samsung(Some(true)), 3, t + 3000).is_none());
+        assert!(s.observe(TV, samsung(Some(false)), 3, t + 6000).is_none());
+        assert_eq!(s.attempts(), 0);
+        assert!(s.observe(TV, samsung(Some(true)), 3, t + 60_000).is_some());
+        assert_eq!(s.attempts(), 1);
+    }
+
+    #[test]
+    fn quiz_is_shown_even_when_locking_means_power_off() {
+        let s = store("de", json!({"enforce_mode": "power_off"}));
+        s.trigger_quiz_now(TV).unwrap();
+        assert_eq!(s.observe(TV, lg("netflix"), 3, now_ms()).unwrap().kind, EnforceKind::TvScreen);
+    }
+
+    #[test]
+    fn broken_file_uses_the_backup_or_fails_loudly() {
+        let s = store("hong", json!({"weekday_limit_mins": 33}));
+        let dir = s.path.parent().unwrap().to_owned();
+        std::fs::write(&s.path, "{hỏng").unwrap();
+        assert_eq!(GuardStore::open(&dir).unwrap().get(TV).config.weekday_limit_mins, 33);
+        std::fs::write(&s.path, "{hỏng").unwrap();
+        std::fs::remove_file(s.path.with_extension("bak")).unwrap();
+        assert!(GuardStore::open(&dir).is_err());
+    }
+
+    #[test]
+    fn old_rules_move_from_id_to_uid() {
+        let s = store("chuyen", json!({"weekday_limit_mins": 33}));
+        s.migrate(&[(TV.into(), "lg:moi".into())]).unwrap();
+        assert_eq!(s.get("lg:moi").config.weekday_limit_mins, 33);
     }
 }

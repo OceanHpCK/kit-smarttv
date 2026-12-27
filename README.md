@@ -18,12 +18,12 @@ sequenceDiagram
 
     P->>H: Đăng nhập PIN (6–20 số) & đặt luật giám sát
     Note over H: Vòng giám sát 3 giây tự đếm giờ, đọc app đang mở, nhắc 10p & 2p
-    H->>T: Hết giờ / Giờ ngủ / Đến bài tập → mở /tv/<id> toàn màn hình
+    H->>T: Hết giờ / Giờ ngủ / Đến bài tập → LG mở màn hình đỏ, Samsung tắt tivi
     T->>H: Bé chọn đáp án bằng Remote TV (hoặc bấm "Con xin xem thêm")
     alt Trả lời đúng
         H-->>T: Hiện chúc mừng 🎉 & tự bấm Back quay lại xem tiếp
     else Trả lời sai / Cố mở quá giờ
-        H-->>T: Kéo về màn đỏ trong 2–3 giây & gửi cảnh báo Telegram cho bố mẹ
+        H-->>T: Khóa lại trong vài giây & gửi cảnh báo Telegram cho bố mẹ
     end
 ```
 
@@ -54,15 +54,23 @@ sequenceDiagram
 - **Thao tác 1 chạm**: **🎁 `+15p` Thưởng**, **👔 Bố Mẹ xem (2 tiếng)** (tạm miễn mọi luật & không tính giờ của con), **🔒 Khóa TV ngay**, **💬 Bắn cảnh báo đỏ tức thì** (`🍚 Ra ăn cơm`, `📚 Đi học bài`, `🌙 Đi ngủ thôi` hoặc tự gõ).
 - **🛡️ Loại trừ App & cổng HDMI (TVBox/TV360)**: không tính giờ và không kéo về màn đỏ khi mở các app/cổng được miễn trừ (có nút `+ Thêm app đang mở trên TV`).
 
-### 3. Màn hình khóa & Giải bài tập toàn màn hình trên TV (`/tv/<id>`)
+#### Khóa được tới đâu theo từng hãng
+
+| Hãng | Đếm giờ & khóa |
+|---|---|
+| **LG** | Đầy đủ: màn hình đỏ, bài tập, KidTiVi, đếm theo từng ứng dụng |
+| **Samsung** | Đếm giờ và **tắt tivi** khi hết giờ. Không hiện được màn hình đỏ và bài tập; chưa đọc được app đang mở |
+| **Xiaomi/Redmi** | Chỉ điều khiển. Tivi không cho biết màn hình bật hay tắt nên hub không đếm giờ và không khóa |
+
+### 3. Màn hình khóa & Giải bài tập toàn màn hình trên TV LG (`/tv/<id>/<khóa>`)
 - **Nền đỏ toàn màn hình** khi hết giờ/bị khóa: hiện lời nhắn bố mẹ ghi, đồng hồ đếm ngược lớn, nút **Con nghỉ, tắt tivi**, nút **Con xin xem thêm** (giới hạn số lượt/ngày — bé giải đúng 1 bài tập được cộng phút thưởng!) và nút **Bố mẹ** (bàn phím số PIN mở khóa).
 - **Bài tập theo lớp (Lớp 1 → Lớp 5)**: **Toán** (sinh phép tính tự động), **Tiếng Việt**, **Tiếng Anh**, **Tổng hợp** — điều khiển trực tiếp bằng phím mũi tên + OK trên remote TV thật.
-- Tự kéo TV về màn đỏ trong **2–3 giây** (trên LG) nếu bé cố thoát ra YouTube/ứng dụng khác khi đang bị khóa.
+- Tự kéo TV về màn đỏ trong vài giây nếu bé cố thoát ra YouTube/ứng dụng khác khi đang bị khóa.
 
 ### 4. Báo cáo 7 ngày, Telegram & KidTiVi (Kênh YouTube sạch)
 - **📊 Thống kê 7 ngày**: biểu đồ cột số phút xem 7 ngày gần nhất, phân bổ phút theo từng ứng dụng, và đếm số lần bé cố mở TV quá giờ hôm nay.
 - **✈️ Cảnh báo Telegram**: nhập `Bot Token` + `Chat ID` để nhận thông báo tức thì khi bé cố mở TV quá giờ, hết giờ xem hoặc xin xem thêm (có nút `🧪 Gửi thử`).
-- **🎬 KidTiVi (`/kidtv/<id>`)**: bố mẹ duyệt danh sách kênh YouTube an toàn (nhập `@handle`, link kênh hoặc `UC...`), tự lọc bỏ YouTube Shorts, phát toàn màn hình trên TV không có ô tìm kiếm tự do, lưu lịch sử từng video bé đã xem; hỗ trợ **Khóa YouTube gốc (LG) → tự chuyển sang KidTiVi**.
+- **🎬 KidTiVi (LG)**: bố mẹ duyệt danh sách kênh YouTube an toàn (nhập `@handle`, link kênh hoặc `UC...`), tự lọc bỏ YouTube Shorts, phát toàn màn hình trên TV không có ô tìm kiếm tự do, lưu lịch sử từng video bé đã xem; hỗ trợ **Khóa YouTube gốc (LG) → tự chuyển sang KidTiVi**.
 
 ### 5. Bảo mật & Cách thay đổi mã PIN (6–20 chữ số)
 - Hỗ trợ mã PIN từ **6 đến 20 chữ số** (khuyến nghị đặt dài 8–12 số nếu mở truy cập từ xa qua Cloudflare Tunnel 4G), so sánh băm hằng thời gian, khóa tạm 1 phút sau 5 lần sai.
@@ -90,11 +98,10 @@ Toàn bộ logic ứng dụng đều viết bằng **Rust** (dùng `ring` + `rus
 
 | Nền tảng | File đầu ra | Cách biên dịch |
 |---|---|---|
-| **Linux (Debian / Ubuntu)** | `dist/remote-tivi-hub_0.2.0_amd64.deb` (kèm systemd) | `bash packaging/build-deb.sh` → cài bằng `sudo apt install ./dist/remote-tivi-hub_*.deb` |
+| **Linux (Debian / Ubuntu)** | `dist/remote-tivi-hub_0.2.2_amd64.deb` (kèm systemd) | `bash packaging/build-deb.sh` → cài bằng `sudo apt install ./dist/remote-tivi-hub_*.deb` |
 | **Windows (x86-64)** | `dist/remote-tivi-hub.exe` (độc lập) hoặc bộ cài NSIS `.exe` | `bash packaging/build-windows.sh` (cần `gcc-mingw-w64-x86-64`) hoặc `npx tauri build --bundles nsis` trên Windows |
 | **Android (`.apk` gốc)** | `dist/*.apk` (nhúng sẵn hub 24/24 cổng 8770) | `bash packaging/build-apk.sh` (cần JDK 17 + Android SDK/NDK) |
 | **Android Termux / Linux / Win cùng lúc** | `hub/ban-chay/*` | `./hub/dung-ban-chay.sh` (cần Docker) |
-| **Tự động toàn bộ trên Cloud** | `.apk` + `.exe` + `.deb` + binary | Push tag `v*` hoặc chạy thủ công workflow `.github/workflows/ci.yml` trên GitHub Actions |
 
 ### Mở truy cập từ xa qua 4G (Cloudflare Tunnel)
 Nếu chạy trên server/container đã có `cloudflared` (như container Debian Droidspaces), chỉ cần trỏ thêm 1 hostname (ví dụ `tivi.tenmien.vn`) tới `http://127.0.0.1:8770` và đặt mã PIN dài 8–12 chữ số để bố mẹ theo dõi, thưởng `+15p`, khóa TV hoặc gửi tin *"Ra ăn cơm"* từ bất kỳ đâu qua 4G.

@@ -33,7 +33,7 @@ async function call(command, args = {}) {
 }
 
 let tvs = [], current = store.get('tv'), appsFor = null, inputsFor = null;
-let guardView = null, guardFor = null, lastQuizKey = '', excludedDraft = [], activeTab = 'ctrl', rulesDirty = false, seq = 0;
+let guardFor = null, guardView = null, rulesFor = null, volBusy = false, lastQuizKey = '', excludedDraft = [], activeTab = 'ctrl', rulesDirty = false, seq = 0;
 const SUBJ = { math: 'Toán', vietnamese: 'Tiếng Việt', english: 'Tiếng Anh', mixed: 'Tổng hợp' };
 const fmtTime = s => {
   s = Math.max(0, Math.floor(s || 0));
@@ -56,7 +56,7 @@ function switchTab(tab) {
   activeTab = tab;
   for (const t of ['ctrl', 'rules', 'report']) $(`pane_${t}`).hidden = t !== tab;
   document.querySelectorAll('#bnav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  if (tab === 'rules' && guardView && !rulesDirty) fillRulesForm(guardView.config);
+  if (tab === 'rules' && guardView && !rulesDirty) fillRulesForm(guardView.config, current);
   if (tab === 'report') { loadReport(); loadKidTv(); }
 }
 document.querySelectorAll('#bnav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
@@ -87,6 +87,10 @@ function render() {
   if (!tvs.length) return show('empty');
   if (!tv()) current = tvs[0].id;
   const t = tv();
+  if (guardFor !== t.id) {
+    // Đổi tivi: bỏ hết số liệu cũ, tránh hiện hay lưu nhầm luật của tivi khác
+    guardFor = t.id; guardView = null; rulesFor = null; setRulesDirty(false); loadGuard();
+  }
   show('remote');
   const tabs = $('tabs');
   tabs.hidden = tvs.length < 2;
@@ -95,7 +99,7 @@ function render() {
     b.textContent = x.name; b.setAttribute('aria-pressed', x.id === current);
     b.onclick = () => {
       current = x.id; store.set('tv', x.id);
-      guardFor = null; appsFor = null; inputsFor = null; rulesDirty = false;
+      appsFor = null; inputsFor = null;
       const left = b.offsetLeft - (tabs.clientWidth - b.offsetWidth) / 2;
       render(); tabs.scrollLeft = left;
     };
@@ -109,7 +113,7 @@ function render() {
   if (t.foreground_app) $('fgbadge').textContent = `Đang mở: ${t.foreground_app}`;
 
   $('volcard').hidden = !t.volume;
-  if (t.volume) {
+  if (t.volume && !volBusy) {
     $('volslider').value = t.volume.volume;
     $('volval').textContent = t.volume.muted ? '🔇' : t.volume.volume;
   }
@@ -120,16 +124,18 @@ function render() {
   });
   $('inputsbox').hidden = !t.has_inputs;
   $('textbtn').hidden = !t.has_text;
-  $('pinbtn').hidden = Boolean(native);
+  $('pinbtn').hidden = false;
+  $('pinbtn').textContent = native ? 'Mã PIN' : 'Đổi mã PIN';
   $('logoutbtn').hidden = Boolean(native);
-  $('guardcard').hidden = false;
-  $('alertcard').hidden = false;
+  $('locknote').hidden = !t.lock_note;
+  $('locknote').textContent = t.lock_note || '';
+  $('alertcard').hidden = Boolean(t.lock_note) || t.brand !== 'lg';
+  document.querySelectorAll('[data-lg]').forEach(e => { e.hidden = t.brand !== 'lg'; });
 
   if (t.online && appsFor !== t.id) loadApps();
   if (!t.online && appsFor !== t.id) appsNote('Danh sách hiện khi tivi trả lời.');
   if (t.has_inputs && t.online && inputsFor !== t.id) loadInputs();
   if (t.has_inputs && !t.online && inputsFor !== t.id) inputsNote('Danh sách hiện khi tivi trả lời.');
-  if (guardFor !== t.id) loadGuard();
   renderGuard();
 }
 function appsNote(text) { const p = document.createElement('p'); p.textContent = text; $('apps').replaceChildren(p); }
@@ -148,25 +154,29 @@ async function refresh() {
 async function loadGuard() {
   if (!current || (!native && !store.get('token'))) return;
   const id = current;
-  const firstLoad = guardFor !== id;
-  guardFor = id;
-  try {
-    const v = await call('guard_get', { id });
-    if (id === current) {
-      guardView = v;
-      renderGuard();
-      if (firstLoad && !rulesDirty) fillRulesForm(v.config);
-    }
-  } catch {}
+  try { showGuard(id, await call('guard_get', { id })); } catch {}
+}
+
+// Trả lời đến muộn, sau khi đã chuyển sang tivi khác, thì bỏ qua
+function showGuard(id, view) {
+  if (id !== current) return;
+  guardView = view;
+  if (rulesFor !== id && !rulesDirty) fillRulesForm(view.config, id);
+  renderGuard();
+}
+async function guardCall(command, args = {}) {
+  const id = current;
+  showGuard(id, await call(command, { id, ...args }));
 }
 
 function renderGuard() {
-  const locked = guardView?.state?.phase === 'locked';
-  const quizzing = guardView?.state?.phase === 'quiz_pending';
-  const watching = guardView?.state?.phase === 'watching';
-  $('lockcard').hidden = !locked;
-  $('quizcard').hidden = !quizzing;
-  document.body.style.overflow = (locked || quizzing) ? 'hidden' : '';
+  const phase = guardView?.state?.phase, noLock = Boolean(tv()?.lock_note);
+  const locked = phase === 'locked', quizzing = phase === 'quiz_pending', watching = phase === 'watching';
+  $('guardcard').hidden = !guardView || noLock;
+  $('lockcard').hidden = !locked || noLock;
+  $('quizcard').hidden = !quizzing || noLock;
+  $('rulesform').hidden = rulesFor !== current;
+  $('rulesnote').hidden = rulesFor === current;
   if (!guardView) return;
   const { config: c, state: st, daily: d } = guardView;
 
@@ -234,7 +244,8 @@ function renderExcluded() {
   }));
 }
 
-function fillRulesForm(c) {
+function fillRulesForm(c, id) {
+  rulesFor = id;
   setRulesDirty(false);
   $('r_auto').checked = Boolean(c.auto_daily);
   $('r_wd').value = c.weekday_limit_mins;
@@ -250,7 +261,8 @@ function fillRulesForm(c) {
   $('r_watch').value = c.watch_mins;
   $('r_lock').value = c.lock_mins;
   $('r_msg').value = c.message;
-  $('r_mode').value = c.enforce_mode;
+  // Ngoài LG, màn hình đỏ không mở được nên hub tắt tivi thay thế
+  $('r_mode').value = tv()?.brand !== 'lg' && c.enforce_mode === 'tv_screen' ? 'power_off' : c.enforce_mode;
   $('r_quiz').checked = Boolean(c.quiz_enabled);
   $('r_qint').value = c.quiz_interval_mins;
   $('r_qpen').value = c.quiz_penalty_mins;
@@ -279,10 +291,16 @@ $('exaddfg').onclick = () => {
 
 $('rulesform').onsubmit = async e => {
   e.preventDefault();
+  const id = rulesFor;
+  if (id !== current) return toast('Luật của tivi này chưa tải xong, thử lại sau giây lát.');
+  const num = (field, fallback) => {
+    const n = Math.round(Number($(field).value));
+    return $(field).value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
   const config = {
     auto_daily: $('r_auto').checked,
-    weekday_limit_mins: Number($('r_wd').value) || 60,
-    weekend_limit_mins: Number($('r_we').value) || 120,
+    weekday_limit_mins: num('r_wd', 60),
+    weekend_limit_mins: num('r_we', 120),
     warn_10m: $('r_w10').checked,
     warn_2m: $('r_w2').checked,
     sleep_enabled: $('r_sleep').checked,
@@ -291,26 +309,26 @@ $('rulesform').onsubmit = async e => {
     study_enabled: $('r_study').checked,
     study_start: $('r_ts').value || '19:00',
     study_end: $('r_te').value || '20:30',
-    watch_mins: Number($('r_watch').value) || 15,
-    lock_mins: Number($('r_lock').value) || 15,
+    watch_mins: num('r_watch', 15),
+    lock_mins: num('r_lock', 15),
     message: $('r_msg').value.trim(),
     enforce_mode: $('r_mode').value,
     quiz_enabled: $('r_quiz').checked,
-    quiz_interval_mins: Number($('r_qint').value) || 5,
-    quiz_penalty_mins: Number($('r_qpen').value) || 1,
-    grade: Number($('r_grade').value) || 1,
+    quiz_interval_mins: num('r_qint', 5),
+    quiz_penalty_mins: num('r_qpen', 1),
+    grade: num('r_grade', 1),
     subject: $('r_subj').value,
-    extra_requests_per_day: Number($('r_exn').value) || 0,
-    extra_request_bonus_mins: Number($('r_exm').value) || 15,
+    extra_requests_per_day: num('r_exn', 0),
+    extra_request_bonus_mins: num('r_exm', 15),
     excluded_apps: excludedDraft,
     lock_youtube_to_kidtv: $('r_lockyt').checked,
     telegram_bot_token: $('r_tgtok').value.trim() || '__KEEP__',
     telegram_chat_id: $('r_tgchat').value.trim()
   };
   await run(async () => {
-    guardView = await call('guard_set', { id: current, config });
-    renderGuard();
-    fillRulesForm(guardView.config);
+    const v = await call('guard_set', { id, config });
+    if (id === current) { setRulesDirty(false); rulesFor = null; }
+    showGuard(id, v);
   }, 'Đã lưu toàn bộ luật giám sát');
 };
 
@@ -319,47 +337,41 @@ $('tgtest').onclick = () => run(() => call('telegram_test', { id: current }), '�
 async function unlockGuard() {
   const pin = await ask('Nhập mã PIN phụ huynh để mở khóa / dừng', 'Xác nhận', '');
   if (!pin) return;
-  await run(async () => {
-    guardView = await call('guard_stop', { id: current, pin });
-    renderGuard();
-  }, 'Đã mở khóa TV');
+  await run(() => guardCall('guard_stop', { pin }), 'Đã mở khóa TV');
 }
 async function answerQuiz(choice) {
   await run(async () => {
-    const res = await call('guard_answer', { id: current, choice });
-    guardView = res.view; renderGuard();
+    const id = current, res = await call('guard_answer', { id, choice });
+    showGuard(id, res.view);
     toast(res.correct ? 'Chính xác! Chúc bé xem tiếp vui vẻ!' : `Chưa đúng (Đáp án: ${res.expected}). Bị khóa thêm thời gian!`, 4500);
   });
 }
 
-$('btn_bonus').onclick = () => run(async () => { guardView = await call('guard_bonus', { id: current, mins: 15 }); renderGuard(); }, 'Đã thưởng thêm +15 phút!');
+$('btn_bonus').onclick = () => run(() => guardCall('guard_bonus', { mins: 15 }), 'Đã thưởng thêm +15 phút!');
 $('btn_parent').onclick = () => {
   const on = !(guardView?.daily?.parent_mode_secs > 0);
-  run(async () => { guardView = await call('guard_parent', { id: current, enable: on, mins: 120 }); renderGuard(); },
+  run(() => guardCall('guard_parent', { enable: on, mins: 120 }),
     on ? 'Đã bật chế độ Bố Mẹ xem (2 tiếng)' : 'Đã tắt chế độ Bố Mẹ — canh bé lại');
 };
-$('btn_lock').onclick = () => run(async () => {
-  guardView = await call('guard_lock_now', { id: current, message: $('quickmsg').value.trim() });
-  renderGuard();
-}, 'Đã khóa TV ngay lập tức');
-$('btn_quiz').onclick = () => run(async () => { guardView = await call('guard_quiz_now', { id: current }); renderGuard(); });
+$('btn_lock').onclick = () => run(() => guardCall('guard_lock_now', { message: $('quickmsg').value.trim() }), 'Đã khóa TV');
+$('btn_quiz').onclick = () => run(() => guardCall('guard_quiz_now'), 'Đã ra bài tập trên tivi');
 $('btn_sess').onclick = () => {
   if (!guardView || guardView.state.phase === 'idle') {
-    run(async () => { guardView = await call('guard_start', { id: current }); renderGuard(); }, 'Đã bắt đầu đếm giờ phiên');
+    run(() => guardCall('guard_start'), 'Đã bắt đầu đếm giờ phiên');
   } else unlockGuard();
 };
 $('lockunlock').onclick = unlockGuard;
 $('quizunlock').onclick = unlockGuard;
 
-const sendRedAlert = msg => run(async () => {
-  guardView = await call('guard_lock_now', { id: current, message: msg });
-  renderGuard();
-}, 'Đã bắn cảnh báo đỏ lên TV!');
+const sendRedAlert = msg => run(() => guardCall('guard_lock_now', { message: msg }), 'Đã khóa TV kèm lời nhắn');
 $('quicksend').onclick = () => { const m = $('quickmsg').value.trim(); if (m) sendRedAlert(m); };
 document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => sendRedAlert(b.dataset.preset));
 
-$('volslider').onchange = () => run(() => call('set_volume', { id: current, volume: Number($('volslider').value) }));
-$('volslider').oninput = () => { $('volval').textContent = $('volslider').value; };
+$('volslider').onchange = async () => {
+  await run(() => call('set_volume', { id: current, volume: Number($('volslider').value) }));
+  volBusy = false;
+};
+$('volslider').oninput = () => { volBusy = true; $('volval').textContent = $('volslider').value; };
 
 // Tab 3: Báo cáo & KidTiVi
 async function loadReport() {
@@ -551,6 +563,12 @@ const acts = {
     if (await ask(`Gỡ ${tv().name}?`, 'Gỡ') && await run(() => call('remove', { id }), 'Đã gỡ tivi')) refresh();
   },
   async changepin() {
+    if (native) {
+      const now = await call('pin');
+      const new_pin = await ask('Mã PIN để mở khóa và đăng nhập điện thoại khác (6–20 số)', 'Lưu', now);
+      if (new_pin && new_pin.trim() !== now) await run(() => call('set_pin', { new_pin }), 'Đã đổi mã PIN');
+      return;
+    }
     const pin = await ask('Nhập mã PIN hiện tại', 'Tiếp', '');
     if (!pin) return;
     const new_pin = await ask('Nhập mã PIN mới (6–20 số, để trống để tự sinh)', 'Đổi PIN', '');
@@ -561,7 +579,7 @@ const acts = {
     if (!await ask('Đăng xuất thiết bị này khỏi bộ trung tâm?', 'Đăng xuất')) return;
     try { await call('logout'); } catch {}
     store.set('token', null);
-    tvs = []; appsFor = null; inputsFor = null; guardView = null;
+    tvs = []; appsFor = null; inputsFor = null; guardFor = null; guardView = null; rulesFor = null;
     show('login');
   }
 };
@@ -569,7 +587,8 @@ document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => acts[b.da
 
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return;
-  if (native || store.get('token')) { try { await call('reset'); } catch {} }
+  // Chỉ app chạy hub ngay trên máy này mới mất kết nối tivi khi máy ngủ
+  if (native) { try { await call('reset'); } catch {} }
   refresh();
 });
 setInterval(() => {
@@ -590,7 +609,7 @@ setInterval(refresh, 6000);
 (async () => {
   try {
     const v = native ? await native('hub_call', { command: 'version', args: {} }) : await (await fetch('/api/version')).json();
-    if (v?.version) $('vertag').textContent = `v${v.version}${v.git ? `·${v.git}` : ''}`;
+    if (v?.version) { $('vertag').textContent = `v${v.version}`; $('vertag').title = v.git || ''; }
   } catch {}
 })();
 refresh();

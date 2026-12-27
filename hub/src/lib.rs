@@ -22,18 +22,33 @@ use axum::{Json, Router};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tivi_core::Remote;
+use tivi_core::{Brand, Remote, View};
 
 const MAX_FAILS: u32 = 5;
 const MAX_FAIL_IPS: usize = 256;
 const LOCK: Duration = Duration::from_secs(60);
 const MAX_SESSIONS: usize = 20;
+/// Vòng giám sát nhìn tivi vài giây một lần.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+/// Máy chạy hub ngủ hay tivi trả lời quá chậm thì không cộng dồn cả quãng đó vào giờ xem.
+const MAX_ELAPSED: u64 = 15;
+/// Trang trên tivi báo về mỗi 2–3 giây; quá lâu không báo nghĩa là không còn hiện.
+const PAGE_FRESH: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Config {
     pin: String,
     /// SHA-256 của các phiên đang đăng nhập; không lưu phiên gốc.
     sessions: Vec<String>,
+    /// Bí mật sinh ra khóa riêng cho trang của từng tivi (`/tv/<id>/<khóa>`).
+    #[serde(default)]
+    page_secret: String,
+}
+
+impl Config {
+    fn new() -> Self {
+        Self { pin: new_pin(), sessions: Vec::new(), page_secret: hex(&random::<32>()) }
+    }
 }
 
 pub struct Hub {
@@ -45,6 +60,10 @@ pub struct Hub {
     path: PathBuf,
     config: Mutex<Config>,
     fails: Mutex<HashMap<IpAddr, (u32, Instant)>>,
+    /// Trang của hub đang hiện trên từng tivi, theo lần trang tự báo về gần nhất.
+    pages: Mutex<HashMap<String, (guard::Page, Instant)>>,
+    /// Đánh thức vòng giám sát để luật mới có hiệu lực ngay.
+    wake: tokio::sync::Notify,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -77,6 +96,17 @@ fn equal_hash(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+/// Tivi đang bật hay tắt; None khi tivi không cho biết.
+fn is_on(tv: &View) -> Option<bool> {
+    match tv.power.as_deref() {
+        _ if !tv.online => Some(false),
+        Some(state) => Some(state == "on"),
+        // LG đời cũ không có lệnh hỏi nguồn, nhưng trả lời được app đang mở nghĩa là đang bật
+        None if tv.foreground_app.is_some() => Some(true),
+        None => None,
+    }
+}
+
 fn new_pin() -> String {
     format!("{:06}", u64::from_le_bytes(random()) % 1_000_000)
 }
@@ -85,17 +115,23 @@ impl Hub {
     /// `dir/hub.json` giữ mã PIN và phiên đăng nhập.
     pub fn open(dir: &Path, remote: Remote) -> Result<Hub, String> {
         let path = dir.join("hub.json");
-        let config = match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice(&raw).map_err(|e| format!("File {} bị hỏng: {e}", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let config = Config { pin: new_pin(), sessions: Vec::new() };
-                tivi_core::write_private(&path, &config)
-                    .map_err(|e| format!("Không ghi được {}: {e}", path.display()))?;
-                config
-            }
+        let (mut config, mut is_new) = match std::fs::read(&path) {
+            Ok(raw) => (
+                serde_json::from_slice::<Config>(&raw).map_err(|e| format!("File {} bị hỏng: {e}", path.display()))?,
+                false,
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::new(), true),
             Err(e) => return Err(format!("Không đọc được {}: {e}", path.display())),
         };
+        if config.page_secret.is_empty() {
+            config.page_secret = hex(&random::<32>());
+            is_new = true;
+        }
+        if is_new {
+            tivi_core::write_private(&path, &config).map_err(|e| format!("Không ghi được {}: {e}", path.display()))?;
+        }
         let guard = guard::GuardStore::open(dir)?;
+        guard.migrate(&remote.identities())?;
         let kidtv = kidtv::KidTvStore::open(dir)?;
         let http = telegram::client();
         let public_url = std::env::var("REMOTE_TIVI_PUBLIC_URL").unwrap_or_default().trim_end_matches('/').to_owned();
@@ -108,6 +144,8 @@ impl Hub {
             path,
             config: Mutex::new(config),
             fails: Mutex::default(),
+            pages: Mutex::default(),
+            wake: tokio::sync::Notify::new(),
         })
     }
 
@@ -122,6 +160,12 @@ impl Hub {
     /// Gọi lệnh trực tiếp từ app Tauri (Android .apk / Windows .exe / Linux) mà không cần qua HTTP.
     pub async fn invoke(&self, command: &str, args: Value) -> Result<Value, String> {
         let parsed: Args = serde_json::from_value(args).map_err(|e| format!("Tham số không hợp lệ: {e}"))?;
+        // App chạy ngay trên máy này không có cửa sổ dòng lệnh để in mã PIN
+        match command {
+            "pin" => return Ok(json!(self.pin())),
+            "set_pin" => return self.set_pin(&parsed.new_pin).map(|_| json!(self.pin())),
+            _ => {}
+        }
         match self.run(command, &parsed).await {
             Some(res) => res,
             None => Err("Không có lệnh này.".into()),
@@ -143,7 +187,10 @@ impl Hub {
 
     /// Mã PIN mới, đăng xuất mọi điện thoại.
     pub fn reset_pin(&self) -> Result<(), String> {
-        self.edit(|c| *c = Config { pin: new_pin(), sessions: Vec::new() })
+        self.edit(|c| {
+            c.pin = new_pin();
+            c.sessions.clear();
+        })
     }
 
     /// Đặt mã PIN 6–20 chữ số theo ý muốn và đăng xuất mọi điện thoại.
@@ -152,24 +199,15 @@ impl Hub {
         if !(6..=20).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
             return Err("Mã PIN mới phải gồm từ 6 đến 20 chữ số.".into());
         }
-        self.edit(|c| *c = Config { pin: pin.to_owned(), sessions: Vec::new() })
+        self.edit(|c| {
+            c.pin = pin.to_owned();
+            c.sessions.clear();
+        })
     }
 
     /// Đổi mã PIN từ giao diện web (cần nhập đúng PIN cũ); giữ nguyên phiên hiện tại, đăng xuất các máy khác.
     fn change_pin(&self, old_pin: &str, new_pin_raw: &str, current_token: &str, ip: IpAddr) -> Result<String, String> {
-        {
-            let mut fails = lock(&self.fails);
-            fails.retain(|_, (_, last)| last.elapsed() < LOCK);
-            let (count, last) = fails.entry(ip).or_insert((0, Instant::now()));
-            if *count >= MAX_FAILS {
-                return Err("Nhập sai nhiều lần. Đợi 1 phút rồi thử lại.".into());
-            }
-            if !equal_hash(&digest(old_pin.trim()), &digest(&self.pin())) {
-                (*count, *last) = (*count + 1, Instant::now());
-                return Err("Mã PIN hiện tại không đúng.".into());
-            }
-            fails.remove(&ip);
-        }
+        self.check_pin(old_pin, ip)?;
         let next = new_pin_raw.trim();
         let chosen = if next.is_empty() {
             new_pin()
@@ -186,24 +224,28 @@ impl Hub {
         Ok(chosen)
     }
 
-    fn login(&self, pin: &str, ip: IpAddr) -> Result<String, String> {
-        {
-            let mut fails = lock(&self.fails);
-            fails.retain(|_, (_, last)| last.elapsed() < LOCK);
-            if !fails.contains_key(&ip) && fails.len() >= MAX_FAIL_IPS {
-                return Err("Quá nhiều yêu cầu đăng nhập. Đợi 1 phút rồi thử lại.".into());
-            }
-            let (count, last) = fails.entry(ip).or_insert((0, Instant::now()));
-            if *count >= MAX_FAILS {
-                return Err("Nhập sai nhiều lần. Đợi 1 phút rồi thử lại.".into());
-            }
-            // So sánh mã băm theo thời gian hằng để không lộ thông tin mã PIN
-            if !equal_hash(&digest(pin.trim()), &digest(&self.pin())) {
-                (*count, *last) = (*count + 1, Instant::now());
-                return Err("Mã PIN không đúng.".into());
-            }
-            fails.remove(&ip);
+    /// So mã PIN và đếm số lần nhập sai của từng máy; không tạo phiên đăng nhập.
+    fn check_pin(&self, pin: &str, ip: IpAddr) -> Result<(), String> {
+        let mut fails = lock(&self.fails);
+        fails.retain(|_, (_, last)| last.elapsed() < LOCK);
+        if !fails.contains_key(&ip) && fails.len() >= MAX_FAIL_IPS {
+            return Err("Quá nhiều yêu cầu đăng nhập. Đợi 1 phút rồi thử lại.".into());
         }
+        let (count, last) = fails.entry(ip).or_insert((0, Instant::now()));
+        if *count >= MAX_FAILS {
+            return Err("Nhập sai nhiều lần. Đợi 1 phút rồi thử lại.".into());
+        }
+        // So sánh mã băm theo thời gian hằng để không lộ thông tin mã PIN
+        if !equal_hash(&digest(pin.trim()), &digest(&self.pin())) {
+            (*count, *last) = (*count + 1, Instant::now());
+            return Err("Mã PIN không đúng.".into());
+        }
+        fails.remove(&ip);
+        Ok(())
+    }
+
+    fn login(&self, pin: &str, ip: IpAddr) -> Result<String, String> {
+        self.check_pin(pin, ip)?;
         let token = hex(&random::<32>());
         self.edit(|c| {
             c.sessions.push(digest(&token));
@@ -225,7 +267,45 @@ impl Hub {
         lock(&self.config).sessions.iter().any(|s| equal_hash(s, &hash))
     }
 
-    async fn enforce(&self, action: guard::EnforceAction) {
+    /// Khóa trong địa chỉ trang của một tivi: chỉ hub và chính tivi đó biết.
+    fn page_key(&self, id: &str) -> String {
+        digest(&format!("{}:{id}", lock(&self.config).page_secret))[..32].to_owned()
+    }
+
+    /// Địa chỉ trang `kind` (`tv` hoặc `kidtv`) để tivi mở.
+    pub fn page_url(&self, kind: &str, id: &str) -> Result<String, String> {
+        let base = self.public_url();
+        if base.is_empty() {
+            return Err("Chưa biết địa chỉ của máy chạy hub. Kiểm tra mạng rồi mở lại hub, hoặc dùng --dia-chi.".into());
+        }
+        Ok(format!("{base}/{kind}/{id}/{}", self.page_key(id)))
+    }
+
+    /// Mã máy của tivi, khi khóa trong địa chỉ đúng và tivi còn trong danh sách.
+    fn page_tv(&self, id: &str, key: &str) -> Option<String> {
+        let ok = equal_hash(key, &self.page_key(id));
+        ok.then(|| self.remote.identity(id).ok()).flatten().map(|(uid, _)| uid)
+    }
+
+    fn page_seen(&self, id: &str, page: guard::Page) {
+        lock(&self.pages).insert(id.to_owned(), (page, Instant::now()));
+    }
+
+    /// Nhìn mọi tivi một lượt rồi áp dụng luật.
+    async fn look(self: &Arc<Self>, elapsed_secs: u64) {
+        for tv in self.remote.list().await {
+            let Ok((uid, brand)) = self.remote.identity(&tv.id) else { continue };
+            let page = lock(&self.pages).get(&tv.id).filter(|(_, at)| at.elapsed() < PAGE_FRESH).map(|(p, _)| *p);
+            let seen =
+                guard::Seen { name: &tv.name, brand, power: is_on(&tv), app: tv.foreground_app.as_deref(), page };
+            if let Some(action) = self.guard.observe(&uid, seen, elapsed_secs, guard::now_ms()) {
+                let hub = self.clone();
+                tokio::spawn(async move { hub.enforce(&tv.id, brand, action).await });
+            }
+        }
+    }
+
+    async fn enforce(&self, id: &str, brand: Brand, action: guard::EnforceAction) {
         if let Some((tok, chat, msg)) = action.telegram {
             let http = self.http.clone();
             tokio::spawn(async move {
@@ -233,44 +313,102 @@ impl Hub {
             });
         }
         if action.notify {
-            let _ = self.remote.notify(&action.tv_id, &action.message).await;
+            let _ = self.remote.notify(id, &action.message).await;
         }
-        match action.kind {
-            guard::EnforceKind::ToastOnly => {}
-            guard::EnforceKind::KidTv => {
-                let base = self.public_url();
-                if !base.is_empty() {
-                    let url = format!("{base}/kidtv/{}", action.tv_id);
-                    let _ = self.remote.open_url(&action.tv_id, &url).await;
-                }
-            }
-            guard::EnforceKind::TvScreen => {
-                let base = self.public_url();
-                if !base.is_empty() {
-                    let url = format!("{base}/tv/{}", action.tv_id);
-                    let _ = self.remote.open_url(&action.tv_id, &url).await;
-                }
-            }
-            guard::EnforceKind::PowerOff => {
-                let _ = self.remote.power_off(&action.tv_id).await;
-            }
+        let done = match action.kind {
+            guard::EnforceKind::ToastOnly => Ok(()),
+            guard::EnforceKind::KidTv => self.open_page("kidtv", id).await,
+            guard::EnforceKind::TvScreen => self.open_page("tv", id).await,
+            guard::EnforceKind::PowerOff => self.remote.power_off(id).await,
             guard::EnforceKind::Pause => {
-                let _ = self.remote.key(&action.tv_id, "pause").await;
-                let _ = self.remote.key(&action.tv_id, "mute").await;
+                let paused = self.remote.key(id, "pause").await;
+                // Ngoài LG, tắt tiếng là phím bật/tắt nên chỉ bấm một lần cho mỗi lượt khóa
+                if brand == Brand::Lg || action.notify {
+                    let _ = self.remote.set_mute(id, true).await;
+                }
+                paused
             }
+        };
+        if let Err(why) = done {
+            eprintln!("Chưa khóa được tivi {id}: {why}");
+        }
+    }
+
+    async fn open_page(&self, kind: &str, id: &str) -> Result<(), String> {
+        self.remote.open_url(id, &self.page_url(kind, id)?).await
+    }
+
+    /// Sau khi mở khóa: đợi trang trên tivi hiện lời chúc rồi bấm Quay lại, nếu lúc đó vẫn được xem.
+    fn leave_page(self: &Arc<Self>, id: &str, uid: &str, wait: Duration) {
+        let (hub, id, uid) = (self.clone(), id.to_owned(), uid.to_owned());
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if hub.guard.is_blocked(&uid).is_none() {
+                let _ = hub.remote.key(&id, "back").await;
+            }
+        });
+    }
+
+    /// Đang khóa: bố mẹ vẫn tắt được tivi và chỉnh tiếng, các lệnh khác phải mở khóa trước.
+    async fn run_blocked(&self, command: &str, args: &Args, why: String) -> Option<Result<Value, String>> {
+        match command {
+            "key" if matches!(args.key.as_str(), "volup" | "voldown" | "mute") => None,
+            "power" => {
+                let on = self.remote.look(&args.id).await.is_ok_and(|tv| is_on(&tv) == Some(true));
+                Some(match on {
+                    true => self.remote.power_off(&args.id).await.map(|_| json!("Đã gửi lệnh tắt tivi")),
+                    false => Err(why),
+                })
+            }
+            "key" | "launch" | "switch_input" | "send_text" | "kidtv_open" => Some(Err(why)),
+            _ => None,
         }
     }
 
     async fn run(&self, command: &str, args: &Args) -> Option<Result<Value, String>> {
+        let (r, id) = (&self.remote, args.id.as_str());
+        let uid = if command.starts_with("guard_") || command == "telegram_test" || !id.is_empty() {
+            match r.identity(id) {
+                Ok((uid, brand)) => {
+                    if brand != Brand::Xiaomi {
+                        if let Some(msg) = self.guard.is_blocked(&uid) {
+                            if let Some(res) = self.run_blocked(command, args, msg).await {
+                                return Some(res);
+                            }
+                        }
+                    }
+                    if matches!(command, "guard_start" | "guard_lock_now" | "guard_quiz_now") {
+                        match r.look(id).await {
+                            Ok(tv) if tv.lock_note.is_some() => {
+                                return Some(Err(tv.lock_note.unwrap_or_default().into()))
+                            }
+                            Err(e) => return Some(Err(e)),
+                            _ => {}
+                        }
+                        if command == "guard_quiz_now" && brand != Brand::Lg {
+                            return Some(Err("Chỉ tivi LG hiện được bài tập trên màn hình.".into()));
+                        }
+                    }
+                    uid
+                }
+                Err(e) => return Some(Err(e)),
+            }
+        } else {
+            String::new()
+        };
+        let uid = uid.as_str();
+        let done = self.run_command(command, args, uid).await;
+        if command.starts_with("guard_") && !matches!(command, "guard_get" | "guard_report") {
+            self.wake.notify_one();
+        }
+        done
+    }
+
+    async fn run_command(&self, command: &str, args: &Args, uid: &str) -> Option<Result<Value, String>> {
         fn out<T: Serialize>(r: Result<T, String>) -> Option<Result<Value, String>> {
             Some(r.map(|v| json!(v)))
         }
         let (r, id) = (&self.remote, args.id.as_str());
-        if matches!(command, "key" | "power" | "launch" | "switch_input" | "send_text" | "set_volume") {
-            if let Some(msg) = self.guard.is_blocked(id) {
-                return Some(Err(msg));
-            }
-        }
         match command {
             "version" => out(Ok(json!({"version": VERSION, "git": GIT_SHA}))),
             "list" => out(Ok(r.list().await)),
@@ -294,55 +432,30 @@ impl Hub {
                 r.reset();
                 out(Ok(()))
             }
-            "guard_get" => out(Ok(self.guard.get(id))),
-            "guard_set" => {
-                let Some(cfg) = args.config.clone() else {
-                    return Some(Err("Thiếu cấu hình hẹn giờ.".into()));
-                };
-                out(self.guard.set_config(id, cfg))
-            }
-            "guard_start" => out(self.guard.start(id)),
-            "guard_bonus" => out(self.guard.add_bonus(id, args.mins.unwrap_or(15))),
+            "guard_get" => out(Ok(self.guard.get(uid))),
+            "guard_set" => match args.config.clone() {
+                Some(cfg) => out(self.guard.set_config(uid, cfg)),
+                None => Some(Err("Thiếu cấu hình hẹn giờ.".into())),
+            },
+            "guard_start" => out(self.guard.start(uid)),
+            "guard_bonus" => out(self.guard.add_bonus(uid, args.mins.unwrap_or(15))),
             "guard_parent" => {
-                out(self.guard.set_parent_mode(id, args.enable.unwrap_or(true), args.mins.unwrap_or(120)))
+                out(self.guard.set_parent_mode(uid, args.enable.unwrap_or(true), args.mins.unwrap_or(120)))
             }
-            "guard_lock_now" => match self.guard.lock_now(id, &args.message, args.mins) {
-                Ok((view, action)) => {
-                    self.enforce(action).await;
-                    out(Ok(view))
-                }
+            "guard_lock_now" => out(self.guard.lock_now(uid, &args.message, args.mins)),
+            "guard_report" => out(Ok(self.guard.report(uid))),
+            "guard_quiz_now" => out(self.guard.trigger_quiz_now(uid)),
+            // Điện thoại đã đăng nhập dùng chung một lượt đếm nhập sai, tách khỏi màn hình đăng nhập
+            "guard_stop" => match self.check_pin(&args.pin, IpAddr::from([0, 0, 0, 0])) {
+                Ok(()) => out(self.guard.stop(uid)),
                 Err(e) => Some(Err(e)),
             },
-            "guard_report" => out(Ok(self.guard.report(id))),
-            "guard_quiz_now" => match self.guard.trigger_quiz_now(id) {
-                Ok((view, action)) => {
-                    self.enforce(action).await;
-                    out(Ok(view))
-                }
-                Err(e) => Some(Err(e)),
+            "guard_answer" => match args.choice {
+                Some(choice) => out(self.guard.answer(uid, choice)),
+                None => Some(Err("Chưa chọn đáp án.".into())),
             },
-            "guard_stop" => {
-                if !equal_hash(&digest(args.pin.trim()), &digest(&self.pin())) {
-                    return Some(Err("Mã PIN phụ huynh không đúng.".into()));
-                }
-                out(self.guard.stop(id))
-            }
-            "guard_answer" => {
-                let Some(choice) = args.choice else {
-                    return Some(Err("Chưa chọn đáp án.".into()));
-                };
-                match self.guard.answer(id, choice) {
-                    Ok((res, action)) => {
-                        if let Some(act) = action {
-                            self.enforce(act).await;
-                        }
-                        out(Ok(res))
-                    }
-                    Err(e) => Some(Err(e)),
-                }
-            }
             "telegram_test" => {
-                let Some((tok, chat)) = self.guard.telegram_creds(id) else {
+                let Some((tok, chat)) = self.guard.telegram_creds(uid) else {
                     return Some(Err("Hãy nhập Bot Token + Chat ID rồi bấm Lưu trước khi gửi thử.".into()));
                 };
                 out(telegram::send(&self.http, &tok, &chat, "✅ Kit-SmartTV: kết nối thông báo Telegram thành công!")
@@ -352,14 +465,7 @@ impl Hub {
             "kidtv_add" => out(self.kidtv.add_channel(&self.http, &args.channel, &args.name).await),
             "kidtv_remove" => out(self.kidtv.remove_channel(&args.channel)),
             "kidtv_clear_history" => out(self.kidtv.clear_history()),
-            "kidtv_open" => {
-                let base = self.public_url();
-                if base.is_empty() {
-                    return Some(Err("Chưa cấu hình địa chỉ máy chủ (--dia-chi).".into()));
-                }
-                let url = format!("{base}/kidtv/{id}");
-                out(r.open_url(id, &url).await.map(|_| url))
-            }
+            "kidtv_open" => out(self.open_page("kidtv", id).await),
             _ => None,
         }
     }
@@ -431,95 +537,102 @@ async fn api(
     }
 }
 
-async fn tv_state(State(hub): State<Arc<Hub>>, UrlPath(id): UrlPath<String>) -> Response {
-    Json(hub.guard.get(&id)).into_response()
+fn page_error(code: StatusCode, why: &str) -> Response {
+    (code, Json(json!({"error": why}))).into_response()
+}
+
+fn page_denied() -> Response {
+    page_error(StatusCode::FORBIDDEN, "Địa chỉ này không còn đúng. Mở lại trang từ điện thoại.")
+}
+
+/// Phần trạng thái mà trang trên tivi cần; không kèm luật hay cấu hình Telegram.
+fn page_view(view: &guard::GuardView) -> Value {
+    let c = &view.config;
+    json!({
+        "state": view.state,
+        "daily": {
+            "used_mins": view.daily.used_mins,
+            "remaining_mins": view.daily.remaining_mins,
+            "extra_requests_left": view.daily.extra_requests_left,
+        },
+        "config": {"auto_daily": c.auto_daily, "extra_request_bonus_mins": c.extra_request_bonus_mins},
+    })
 }
 
 async fn tv_action(
     State(hub): State<Arc<Hub>>,
     ConnectInfo(from): ConnectInfo<SocketAddr>,
-    UrlPath((id, action)): UrlPath<(String, String)>,
+    UrlPath((id, key, action)): UrlPath<(String, String, String)>,
     Json(args): Json<Args>,
 ) -> Response {
-    let fail = |code: StatusCode, why: &str| (code, Json(json!({"error": why}))).into_response();
-    match action.as_str() {
-        "answer" => {
-            let Some(choice) = args.choice else {
-                return fail(StatusCode::BAD_REQUEST, "Chưa chọn đáp án.");
-            };
-            match hub.guard.answer(&id, choice) {
-                Ok((res, act)) => {
-                    if let Some(a) = act {
-                        let h = hub.clone();
-                        tokio::spawn(async move { h.enforce(a).await });
-                    } else if res.correct {
-                        let h = hub.clone();
-                        let tv_id = id.clone();
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(1800)).await;
-                            let _ = h.remote.key(&tv_id, "back").await;
-                        });
-                    }
-                    Json(res).into_response()
-                }
-                Err(why) => fail(StatusCode::BAD_REQUEST, &why),
-            }
+    let Some(uid) = hub.page_tv(&id, &key) else { return page_denied() };
+    let done = match action.as_str() {
+        "state" => {
+            hub.page_seen(&id, guard::Page::Lock);
+            return Json(page_view(&hub.guard.get(&uid))).into_response();
         }
-        "power_off" => {
-            if hub.guard.is_blocked(&id).is_none() {
-                return fail(StatusCode::BAD_REQUEST, "Tivi không ở trạng thái khóa.");
-            }
-            let _ = hub.remote.power_off(&id).await;
-            Json(Value::Null).into_response()
-        }
-        "request_extra" => match hub.guard.request_extra_time(&id) {
-            Ok(view) => {
-                if let Some((tok, chat)) = hub.guard.telegram_creds(&id) {
-                    let http = hub.http.clone();
-                    tokio::spawn(async move {
-                        let _ = telegram::send(
-                            &http,
-                            &tok,
-                            &chat,
-                            "🙋 Bé vừa bấm 'Con xin xem thêm' trên TV và đang giải bài tập!",
-                        )
-                        .await;
-                    });
+        "answer" => match args.choice {
+            Some(choice) => hub.guard.answer(&uid, choice).map(|res| {
+                if res.correct {
+                    hub.leave_page(&id, &uid, Duration::from_millis(1800));
                 }
-                Json(view).into_response()
+                json!({
+                    "correct": res.correct,
+                    "expected": res.expected,
+                    "bonus_granted": res.bonus_granted,
+                    "view": page_view(&res.view),
+                })
+            }),
+            None => Err("Chưa chọn đáp án.".into()),
+        },
+        "power_off" => match hub.guard.is_blocked(&uid) {
+            Some(_) => hub.remote.power_off(&id).await.map(|_| Value::Null),
+            None => Err("Tivi không ở trạng thái khóa.".into()),
+        },
+        "request_extra" => hub.guard.request_extra_time(&uid).map(|view| {
+            if let Some((tok, chat)) = hub.guard.telegram_creds(&uid) {
+                let http = hub.http.clone();
+                tokio::spawn(async move {
+                    let text = "🙋 Bé vừa bấm 'Con xin xem thêm' trên TV và đang giải bài tập!";
+                    let _ = telegram::send(&http, &tok, &chat, text).await;
+                });
             }
-            Err(why) => fail(StatusCode::BAD_REQUEST, &why),
-        },
-        "unlock" => match hub.login(&args.pin, from.ip()) {
-            Ok(_) => match hub.guard.stop(&id) {
-                Ok(view) => {
-                    let h = hub.clone();
-                    let tv_id = id.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(800)).await;
-                        let _ = h.remote.key(&tv_id, "back").await;
-                    });
-                    Json(view).into_response()
-                }
-                Err(why) => fail(StatusCode::BAD_REQUEST, &why),
-            },
-            Err(why) => fail(StatusCode::BAD_REQUEST, &why),
-        },
-        _ => fail(StatusCode::NOT_FOUND, "Không có lệnh này."),
+            page_view(&view)
+        }),
+        "unlock" => hub.check_pin(&args.pin, from.ip()).and_then(|()| hub.guard.stop(&uid)).map(|view| {
+            hub.leave_page(&id, &uid, Duration::from_millis(800));
+            page_view(&view)
+        }),
+        _ => return page_error(StatusCode::NOT_FOUND, "Không có lệnh này."),
+    };
+    match done {
+        Ok(value) => Json(value).into_response(),
+        Err(why) => page_error(StatusCode::BAD_REQUEST, &why),
     }
 }
 
-async fn kidtv_videos(State(hub): State<Arc<Hub>>, UrlPath(_id): UrlPath<String>, Json(args): Json<Args>) -> Response {
-    let filter = (!args.channel.is_empty()).then_some(args.channel.as_str());
-    let channels = hub.kidtv.state().channels;
-    let videos = hub.kidtv.videos(&hub.http, filter).await;
-    Json(json!({"channels": channels, "videos": videos})).into_response()
-}
-
-async fn kidtv_watched(State(hub): State<Arc<Hub>>, UrlPath(_id): UrlPath<String>, Json(args): Json<Args>) -> Response {
-    match hub.kidtv.record_watch(&args.video_id, &args.title, &args.channel_name) {
-        Ok(()) => Json(Value::Null).into_response(),
-        Err(why) => (StatusCode::BAD_REQUEST, Json(json!({"error": why}))).into_response(),
+async fn kidtv_action(
+    State(hub): State<Arc<Hub>>,
+    UrlPath((id, key, action)): UrlPath<(String, String, String)>,
+    Json(args): Json<Args>,
+) -> Response {
+    let Some(uid) = hub.page_tv(&id, &key) else { return page_denied() };
+    match action.as_str() {
+        "state" => {
+            hub.page_seen(&id, guard::Page::Kid);
+            Json(page_view(&hub.guard.get(&uid))).into_response()
+        }
+        "videos" => {
+            let filter = (!args.channel.is_empty()).then_some(args.channel.as_str());
+            let channels = hub.kidtv.state().channels;
+            let videos = hub.kidtv.videos(&hub.http, filter).await;
+            Json(json!({"channels": channels, "videos": videos})).into_response()
+        }
+        "watched" => match hub.kidtv.record_watch(&args.video_id, &args.title, &args.channel_name) {
+            Ok(()) => Json(Value::Null).into_response(),
+            Err(why) => page_error(StatusCode::BAD_REQUEST, &why),
+        },
+        _ => page_error(StatusCode::NOT_FOUND, "Không có lệnh này."),
     }
 }
 
@@ -537,12 +650,10 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/app.js", file("text/javascript; charset=utf-8", include_bytes!("../../ui/app.js")))
         .route("/manifest.json", file("application/manifest+json", include_bytes!("../../ui/manifest.json")))
         .route("/icon.png", file("image/png", include_bytes!("../../ui/icon.png")))
-        .route("/tv/{id}", file("text/html; charset=utf-8", include_bytes!("../../ui/tv.html")))
-        .route("/tv-api/{id}/state", get(tv_state))
-        .route("/tv-api/{id}/{action}", post(tv_action))
-        .route("/kidtv/{id}", file("text/html; charset=utf-8", include_bytes!("../../ui/kidtv.html")))
-        .route("/kidtv-api/{id}/videos", post(kidtv_videos))
-        .route("/kidtv-api/{id}/watched", post(kidtv_watched))
+        .route("/tv/{id}/{key}", file("text/html; charset=utf-8", include_bytes!("../../ui/tv.html")))
+        .route("/tv-api/{id}/{key}/{action}", post(tv_action))
+        .route("/kidtv/{id}/{key}", file("text/html; charset=utf-8", include_bytes!("../../ui/kidtv.html")))
+        .route("/kidtv-api/{id}/{key}/{action}", post(kidtv_action))
         .route("/api/version", get(api_version))
         .route("/api/{command}", post(api))
         .layer(DefaultBodyLimit::max(8192))
@@ -566,28 +677,21 @@ pub async fn serve(listener: tokio::net::TcpListener, hub: Arc<Hub>) -> std::io:
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
             tick.tick().await;
-            for action in ticker.guard.tick() {
-                let h = ticker.clone();
-                tokio::spawn(async move { h.enforce(action).await });
-            }
+            ticker.guard.tick();
         }
     });
-    // Vòng giám sát TV thực tế mỗi 3 giây: tự đếm giờ hàng ngày, nhắc 10p/2p, kéo về màn đỏ/KidTiVi nhanh
+    // Vòng giám sát: đếm giờ theo thời gian thật giữa hai lần nhìn, nhắc trước, giữ khóa
     let observer = hub.clone();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(3));
+        let mut last = Instant::now();
+        let mut carry = Duration::ZERO;
         loop {
-            interval.tick().await;
-            let tvs = observer.remote.list().await;
-            for tv in tvs {
-                let power_on = tv.online && tv.power.as_deref() != Some("standby");
-                if let Some(action) =
-                    observer.guard.observe_tv(&tv.id, &tv.name, tv.online, power_on, tv.foreground_app.as_deref(), 3)
-                {
-                    let h = observer.clone();
-                    tokio::spawn(async move { h.enforce(action).await });
-                }
-            }
+            // Lệnh từ điện thoại đánh thức vòng này để khóa ngay, không đợi hết 3 giây
+            let _ = tokio::time::timeout(LOOK_EVERY, observer.wake.notified()).await;
+            let passed = carry + last.elapsed();
+            last = Instant::now();
+            carry = Duration::from_millis(u64::from(passed.subsec_millis()));
+            observer.look(passed.as_secs().min(MAX_ELAPSED)).await;
         }
     });
     axum::serve(listener, router(hub).into_make_service_with_connect_info::<SocketAddr>()).await

@@ -9,11 +9,11 @@
   html, body { width: 100%; height: 100%; background: #0b1120; color: #f8fafc;
                font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   [hidden] { display: none !important; }
-  header { display: flex; align-items: center; gap: 16px; padding: 20px 32px; background: #111827;
+  header { display: flex; align-items: center; padding: 20px 32px; background: #111827;
            border-bottom: 1px solid #1e293b; }
   .brand { font-size: 26px; font-weight: 900; color: #60a5fa; letter-spacing: .04em; flex: none; }
-  #chbar { display: flex; gap: 12px; overflow-x: auto; flex: 1; scrollbar-width: none; }
-  #chbar button { flex: none; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit;
+  #chbar { display: flex; overflow-x: auto; flex: 1; padding: 6px; scrollbar-width: none; }
+  #chbar button { flex: none; margin-right: 12px; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit;
                   font-size: 20px; font-weight: 700; background: #1e293b; color: #cbd5e1; cursor: pointer; }
   #chbar button.active { background: #2563eb; color: #fff; }
   button:focus { outline: 4px solid #facc15; outline-offset: 2px; transform: scale(1.04); }
@@ -23,15 +23,17 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px; }
   .card { border: 0; background: #111827; border-radius: 18px; overflow: hidden; text-align: left;
           color: #f8fafc; cursor: pointer; transition: transform .12s; padding: 0; }
-  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #1e293b; }
+  .thumb { position: relative; padding-top: 56.25%; }
+  .card img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; display: block; background: #1e293b; }
   .card .meta { padding: 14px 16px; }
   .card .title { font-size: 19px; font-weight: 700; line-height: 1.35; display: -webkit-box;
                  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .card .ch { font-size: 15px; color: #94a3b8; margin-top: 6px; }
 
-  #player { position: fixed; inset: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
+  #player { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: #000; display: flex; flex-direction: column; }
   #player iframe { flex: 1; width: 100%; border: 0; }
-  .pbar { display: flex; align-items: center; gap: 16px; padding: 12px 24px; background: #0f172a; }
+  .pbar { display: flex; align-items: center; padding: 12px 24px; background: #0f172a; }
+  .brand, .pbar button { margin-right: 16px; }
   .pbar button { border: 0; border-radius: 12px; padding: 10px 22px; font: inherit; font-size: 20px;
                  font-weight: 700; background: #2563eb; color: #fff; cursor: pointer; }
   .pbar span { font-size: 20px; font-weight: 600; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -56,19 +58,22 @@
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-const tvId = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+// Trình duyệt tivi đời 2020–2021 chưa có replaceChildren, `?.` và nhiều hàm mới: trang này chỉ dùng cú pháp cũ
+const fill = (el, items) => { el.textContent = ''; items.forEach(x => el.appendChild(x)); };
+const parts = location.pathname.split('/').filter(Boolean);
+const api = (path, body) => fetch(`/kidtv-api/${parts[1]}/${parts[2]}/${path}`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+});
 let currentChannel = '', channels = [], videos = [];
 
 async function loadVideos(ch) {
   currentChannel = ch || '';
   $('empty').hidden = false;
   $('empty').textContent = 'Đang tải danh sách video sạch...';
-  $('grid').replaceChildren();
+  fill($('grid'), []);
   try {
-    const res = await fetch(`/kidtv-api/${encodeURIComponent(tvId)}/videos`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: currentChannel })
-    });
+    const res = await api('videos', { channel: currentChannel });
+    if (!res.ok) throw new Error(res.status);
     const data = await res.json();
     channels = data.channels || [];
     videos = data.videos || [];
@@ -81,7 +86,7 @@ async function loadVideos(ch) {
 
 function renderChannels() {
   const list = [{ channel_id: '', name: 'Tất cả kênh' }, ...channels];
-  $('chbar').replaceChildren(...list.map(c => {
+  fill($('chbar'), list.map(c => {
     const b = document.createElement('button');
     b.textContent = c.name;
     b.classList.toggle('active', c.channel_id === currentChannel);
@@ -102,15 +107,16 @@ function renderVideos() {
     return;
   }
   $('empty').hidden = true;
-  $('grid').replaceChildren(...videos.map(v => {
+  fill($('grid'), videos.map(v => {
     const b = document.createElement('button');
     b.className = 'card';
     const img = document.createElement('img'); img.src = v.thumbnail; img.alt = '';
+    const thumb = document.createElement('div'); thumb.className = 'thumb'; thumb.appendChild(img);
     const meta = document.createElement('div'); meta.className = 'meta';
     const t = document.createElement('div'); t.className = 'title'; t.textContent = v.title;
     const ch = document.createElement('div'); ch.className = 'ch'; ch.textContent = v.channel_name;
     meta.append(t, ch);
-    b.append(img, meta);
+    b.append(thumb, meta);
     b.onclick = () => playVideo(v);
     return b;
   }));
@@ -123,10 +129,7 @@ function playVideo(v) {
   $('frame').src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.video_id)}?autoplay=1&rel=0&modestbranding=1`;
   $('player').hidden = false;
   $('backbtn').focus();
-  fetch(`/kidtv-api/${encodeURIComponent(tvId)}/watched`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ video_id: v.video_id, title: v.title, channel_name: v.channel_name })
-  }).catch(() => {});
+  api('watched', { video_id: v.video_id, title: v.title, channel_name: v.channel_name }).catch(() => {});
 }
 
 function closePlayer() {
@@ -137,41 +140,48 @@ function closePlayer() {
 }
 $('backbtn').onclick = closePlayer;
 
+// Chuyển ô theo vị trí thật trên màn hình, đúng với mọi số cột
+function moveFocus(key, all) {
+  const cur = document.activeElement;
+  if (all.indexOf(cur) < 0) { all[0].focus(); return; }
+  const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  const across = key === 'ArrowLeft' || key === 'ArrowRight', sign = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : -1;
+  let best = null, bestScore = Infinity;
+  all.forEach(b => {
+    if (b === cur) return;
+    const r = b.getBoundingClientRect(), dx = r.left + r.width / 2 - ax, dy = r.top + r.height / 2 - ay;
+    const along = (across ? dx : dy) * sign, off = Math.abs(across ? dy : dx);
+    if (along < 8 || (across && off > a.height / 2)) return;
+    const score = along * 4 + off;
+    if (score < bestScore) { bestScore = score; best = b; }
+  });
+  if (best) { best.focus(); best.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+}
+
 document.addEventListener('keydown', e => {
   if ((e.key === 'Escape' || e.key === 'Backspace' || e.key === 'GoBack') && !$('player').hidden) {
     e.preventDefault(); closePlayer(); return;
   }
   if (!$('player').hidden) return;
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-  const cards = [...$('grid').querySelectorAll('button')];
-  const chs = [...$('chbar').querySelectorAll('button')];
-  const all = [...chs, ...cards];
+  const all = [...document.querySelectorAll('#chbar button, #grid button')];
   if (!all.length) return;
-  const cur = document.activeElement;
-  const i = all.indexOf(cur);
   e.preventDefault();
-  if (i < 0) { all[0].focus(); return; }
-  if (e.key === 'ArrowRight') all[(i + 1) % all.length].focus();
-  else if (e.key === 'ArrowLeft') all[(i - 1 + all.length) % all.length].focus();
-  else if (e.key === 'ArrowDown') {
-    if (i < chs.length && cards.length) cards[0].focus();
-    else all[Math.min(all.length - 1, i + 3)].focus();
-  } else if (e.key === 'ArrowUp') {
-    if (i >= chs.length && i - chs.length < 3) chs[0].focus();
-    else all[Math.max(0, i - 3)].focus();
-  }
+  moveFocus(e.key, all);
 });
 
 // Kiểm tra khóa TV mỗi 3 giây: hết giờ / tới bài tập tự chuyển ngay sang màn hình đỏ /tv/<id>
-setInterval(async () => {
+async function poll() {
+  if (document.hidden) return;
   try {
-    const res = await fetch(`/tv-api/${encodeURIComponent(tvId)}/state`);
-    const v = await res.json();
-    if (v?.state?.phase === 'locked' || v?.state?.phase === 'quiz_pending') {
-      location.href = `/tv/${encodeURIComponent(tvId)}`;
+    const v = await (await api('state', {})).json();
+    if (v.state && (v.state.phase === 'locked' || v.state.phase === 'quiz_pending')) {
+      location.replace(`/tv/${parts[1]}/${parts[2]}`);
     }
   } catch {}
-}, 3000);
+}
+setInterval(poll, 3000);
+poll();
 
 loadVideos('');
 </script>

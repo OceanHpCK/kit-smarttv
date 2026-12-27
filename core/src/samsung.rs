@@ -121,8 +121,11 @@ pub async fn launch(http: &Client, tv: &Tv, app: &str) -> Result<()> {
     sent.map(|_| ()).ok_or_else(|| "Tivi không mở được ứng dụng này.".into())
 }
 
-/// Kết nối và chờ tivi cho phép.
-pub async fn open(http: &Client, tv: &Tv) -> Result<Opened> {
+/// Kết nối và chờ tivi cho phép. `ask` = false thì không để tivi hiện câu hỏi ghép nối.
+pub async fn open(http: &Client, tv: &Tv, ask: bool) -> Result<Opened> {
+    if !ask && tv.token.is_none() {
+        return Err(NOT_ALLOWED.into());
+    }
     device(http, tv).await.ok_or(NOT_FOUND)?; // không gửi token cho thiết bị lạ
     let mut path = format!("/api/v2/channels/samsung.remote.control?name={}", client_name());
     if let Some(token) = &tv.token {
@@ -149,22 +152,6 @@ pub async fn open(http: &Client, tv: &Tv) -> Result<Opened> {
 pub async fn key(conn: &mut Conn, code: &str) -> std::result::Result<(), Fail> {
     let body = json!({"method": "ms.remote.control", "params": {
         "Cmd": "Click", "DataOfCmd": code, "Option": "false", "TypeOfRemote": "SendRemoteKey"}});
-    conn.main.send(body.to_string()).await.then_some(()).ok_or(Fail::Lost)
-}
-
-pub async fn open_url(conn: &mut Conn, url: &str) -> std::result::Result<(), Fail> {
-    let body = json!({
-        "method": "ms.channel.emit",
-        "params": {
-            "event": "ed.apps.launch",
-            "to": "host",
-            "data": {
-                "appId": "org.tizen.browser",
-                "action_type": "NATIVE_LAUNCH",
-                "metaTag": url
-            }
-        }
-    });
     conn.main.send(body.to_string()).await.then_some(()).ok_or(Fail::Lost)
 }
 

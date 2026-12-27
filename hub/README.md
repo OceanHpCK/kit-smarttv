@@ -65,12 +65,12 @@ Có tường lửa thì mở cổng, ví dụ `sudo ufw allow 8770/tcp`.
 ## Bảo mật
 
 - `--doi-pin` tạo mã PIN mới và đăng xuất mọi điện thoại (dừng bộ trung tâm đang chạy trước).
-- Dữ liệu ở `~/.remote-tivi/`: `hub.json` (mã PIN), `tivi.json` (khóa tivi). Không chia sẻ.
+- Dữ liệu ở `~/.remote-tivi/`: `hub.json` (mã PIN), `tivi.json` (khóa tivi), `guard.json` (luật giờ xem, token Telegram). Không chia sẻ.
 - Trang chạy HTTP trong mạng nhà. Không mở cổng 8770 ra Internet; muốn dùng từ xa thì cài Tailscale.
 
 ## Đã thử tới đâu
 
-- 25 bài kiểm tra với tivi giả lập, trên macOS và Linux. **Chưa thử với tivi thật, Termux thật hay Windows thật.**
+- 52 bài kiểm tra với tivi giả lập, trên macOS. **Chưa thử với tivi thật, Termux thật hay Windows thật.**
 - LG: ghép nối không kèm chữ ký thử nghiệm mà nhiều thư viện dùng, vì webOS 26 từ chối (home-assistant/core 172703).
   Nếu tivi LG đời cũ không nhận kiểu ghép nối này thì cần xem lại `core/src/lg.rs`.
 - LG chưa có fallback ghép nối nếu webOS đời cũ từ chối manifest không kèm chữ ký. Đã bổ sung chọn nguồn vào HDMI, nhập chữ và phím media (`rewind`, `play`, `pause`, `ff`). Bật LG từ xa cần bật mục "Bật TV bằng Wi-Fi/LAN" trong cài đặt tivi.

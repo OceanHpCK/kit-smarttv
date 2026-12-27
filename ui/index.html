@@ -44,7 +44,7 @@
   p { margin: 0 0 12px; color: var(--dim); }
 
   .topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-  .brand { font-weight: 800; font-size: 16px; margin-right: auto; letter-spacing: .02em; display: inline-flex; align-items: center; gap: 6px; }
+  .brand { font-weight: 800; font-size: 16px; margin-right: auto; letter-spacing: .02em; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .vertag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
             background: var(--body); border: 1px solid var(--border); color: var(--dim); font-variant-numeric: tabular-nums; }
   .iconbtn { min-height: 38px; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 600; background: var(--body); border: 1px solid var(--border); }
@@ -150,16 +150,11 @@
   .bnav button { background: none; color: var(--dim); padding: 10px 4px; font-size: 12.5px; font-weight: 700; min-height: 56px; }
   .bnav button.active { color: var(--amber); }
 
-  /* Fullscreen lock / quiz gates */
-  .gate { position: fixed; inset: 0; z-index: 999; background: var(--bg);
-          display: flex; flex-direction: column; justify-content: center; align-items: center;
-          padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
-          overflow-y: auto; text-align: center; }
-  .gate-inner { width: min(440px, 100%); background: var(--body); border: 2px solid var(--amber);
-                border-radius: 30px; padding: 28px 22px; box-shadow: 0 24px 64px rgb(0 0 0 / .5); }
+  /* Thẻ đang khóa / bài tập: nằm trong trang, không che các tab và tivi khác */
+  .gate { border: 2px solid var(--amber); text-align: center; }
   .gate h2 { font-size: 14px; color: var(--amber); margin-bottom: 10px; }
   .gate .msg { font-size: 22px; font-weight: 800; color: var(--text); margin: 10px 0 14px; line-height: 1.35; }
-  .gate .clock { font-size: 60px; font-weight: 900; color: var(--red); font-variant-numeric: tabular-nums; margin: 10px 0 14px; }
+  .gate .clock { font-size: 44px; font-weight: 900; color: var(--red); font-variant-numeric: tabular-nums; margin: 10px 0 14px; }
   .gate .sub { font-size: 14px; color: var(--dim); margin-bottom: 16px; }
   .qopts { display: grid; gap: 10px; margin: 18px 0; }
   .qopts button { min-height: 54px; border-radius: 16px; padding: 10px 14px; font-size: 17px; font-weight: 700; }
@@ -183,8 +178,8 @@
 <body>
 <main>
   <div class="topbar">
-    <div class="brand">🛡️ Remote Tivi <span id="vertag" class="vertag">v0.2.1</span></div>
-    <button class="iconbtn" id="diagbtn" data-act="diagnose" hidden>🩺 Kiểm tra</button>
+    <div class="brand">🛡️ Remote Tivi <span id="vertag" class="vertag">v0.2.2</span></div>
+    <button class="iconbtn" id="diagbtn" data-act="diagnose" aria-label="Kiểm tra tivi" hidden>🩺</button>
     <button class="iconbtn" id="themebtn" aria-label="Đổi giao diện">☀️</button>
   </div>
 
@@ -216,8 +211,25 @@
       <button id="power" aria-label="Nguồn"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 6.8a8 8 0 1 0 11 0"/></svg></button>
     </div>
 
+    <p id="locknote" class="card" hidden></p>
+
     <!-- TAB 1: TỔNG QUAN & ĐIỀU KHIỂN -->
     <div id="pane_ctrl">
+      <div id="lockcard" class="card gate" hidden>
+        <h2>🔒 Tivi đang khóa</h2>
+        <div id="lockmsg" class="msg"></div>
+        <div id="lockclock" class="clock">00:00</div>
+        <div id="lockreason" class="sub"></div>
+        <button class="main" id="lockunlock">Mở khóa (PIN phụ huynh)</button>
+      </div>
+
+      <div id="quizcard" class="card gate" hidden>
+        <h2 id="quizmeta">Bài tập</h2>
+        <div id="quizprompt" class="msg"></div>
+        <div id="quizopts" class="qopts"></div>
+        <button class="link" id="quizunlock">Bỏ qua (PIN phụ huynh)</button>
+      </div>
+
       <div id="guardcard" class="card" hidden>
         <div class="stats2">
           <div class="statbox"><small>⏱️ Đã xem hôm nay</small><b id="d_used">0p</b></div>
@@ -228,7 +240,7 @@
           <button id="btn_bonus" class="primary">🎁 +15p Thưởng</button>
           <button id="btn_parent">👔 Bố Mẹ xem (2h)</button>
           <button id="btn_lock" class="danger">🔒 Khóa TV ngay</button>
-          <button id="btn_quiz">🧠 Bài tập ngay</button>
+          <button id="btn_quiz" data-lg>🧠 Bài tập ngay</button>
           <button id="btn_sess" style="grid-column:span 2">▶ Bắt đầu hẹn giờ phiên</button>
         </div>
       </div>
@@ -312,7 +324,8 @@
 
     <!-- TAB 2: LUẬT & GIỜ -->
     <div id="pane_rules" hidden>
-      <form id="rulesform">
+      <p id="rulesnote">Đang tải luật của tivi này…</p>
+      <form id="rulesform" hidden>
         <div class="card">
           <h2>⏱️ Tự động canh giờ hàng ngày (reset 00:00 giờ VN)</h2>
           <label class="gcheck"><input id="r_auto" type="checkbox"> Bật tự động đếm giờ mỗi khi TV bật</label>
@@ -339,7 +352,7 @@
         </div>
 
         <div class="card">
-          <h2>🧠 Hẹn giờ phiên &amp; Giải bài tập (Lớp 1–5)</h2>
+          <h2>🧠 Hẹn giờ phiên<span data-lg> &amp; Giải bài tập (Lớp 1–5)</span></h2>
           <div class="grow">
             <div class="gfield"><label for="r_watch">Phiên xem (phút)</label><input id="r_watch" type="number" min="1" max="480"></div>
             <div class="gfield"><label for="r_lock">Khóa sau phiên (phút)</label><input id="r_lock" type="number" min="1" max="480"></div>
@@ -348,11 +361,12 @@
           <div class="gfield">
             <label for="r_mode">Hành động với TV khi khóa / hỏi bài</label>
             <select id="r_mode">
-              <option value="tv_screen">🔴 Hiện màn hình đỏ &amp; bài tập trên TV</option>
+              <option value="tv_screen" data-lg>🔴 Hiện màn hình đỏ &amp; bài tập trên TV</option>
               <option value="power_off">⏻ Tắt hẳn TV</option>
               <option value="pause">⏸️ Tạm dừng &amp; tắt tiếng</option>
             </select>
           </div>
+          <div data-lg>
           <label class="gcheck"><input id="r_quiz" type="checkbox"> Hỏi bài tập định kỳ khi đang xem</label>
           <div class="grow">
             <div class="gfield"><label for="r_qint">Mỗi (phút) hỏi 1 câu</label><input id="r_qint" type="number" min="1" max="120"></div>
@@ -370,18 +384,19 @@
             <div class="gfield"><label for="r_exn">Lượt "Con xin xem thêm"/ngày</label><input id="r_exn" type="number" min="0" max="10"></div>
             <div class="gfield"><label for="r_exm">Giải đúng thưởng (phút)</label><input id="r_exm" type="number" min="5" max="60"></div>
           </div>
+          </div>
         </div>
 
         <div class="card">
           <h2>🛡️ Loại trừ App / cổng HDMI &amp; Khóa YouTube gốc</h2>
-          <p style="font-size:13px">App hoặc cổng HDMI (TVBox) trong danh sách này không bị tính giờ và không bị kéo về màn đỏ.</p>
+          <p style="font-size:13px">App hoặc cổng HDMI (TVBox) trong danh sách này không bị tính giờ và không bị khóa.</p>
           <div id="exlist" class="pilllist"></div>
           <div class="alertrow" style="margin-top:8px">
             <input id="exinput" placeholder="VD: com.webos.app.hdmi1">
             <button type="button" id="exadd" style="background:var(--blue)">+ Thêm</button>
           </div>
           <button type="button" class="link" id="exaddfg" style="padding-left:0">+ Thêm app đang mở trên TV</button>
-          <label class="gcheck"><input id="r_lockyt" type="checkbox"> Khóa YouTube gốc (LG) → tự chuyển sang KidTiVi</label>
+          <label class="gcheck" data-lg><input id="r_lockyt" type="checkbox"> Khóa YouTube gốc (LG) → tự chuyển sang KidTiVi</label>
         </div>
 
         <div class="card">
@@ -407,8 +422,8 @@
 
       <div class="card">
         <div class="section" style="margin-top:0"><h2>🎬 KidTiVi — Kênh YouTube sạch</h2></div>
-        <p style="font-size:13px">Chặn tìm kiếm tự do · Tự lọc YouTube Shorts · Mở thẳng trên TV không cần cài app.</p>
-        <button class="main" id="openkidtv" style="margin-bottom:12px">📺 Bắn KidTiVi lên TV ngay</button>
+        <p style="font-size:13px">Chặn tìm kiếm tự do · Tự lọc YouTube Shorts · Mở thẳng trên tivi LG, không cần cài app.</p>
+        <button class="main" id="openkidtv" data-lg style="margin-bottom:12px">📺 Bắn KidTiVi lên TV ngay</button>
         <div class="gfield"><label for="k_url">Link kênh YouTube, @handle hoặc mã kênh (UC...)</label><input id="k_url" placeholder="VD: @POPSKids hoặc youtube.com/@VTV7"></div>
         <div class="alertrow">
           <input id="k_name" placeholder="Tên hiển thị (tùy chọn)">
@@ -417,26 +432,6 @@
         <div id="k_channels" style="margin-top:8px"></div>
         <div class="section"><h2>📜 Video bé đã xem</h2><button class="link" id="k_clear">Xóa</button></div>
         <div id="k_history"></div>
-      </div>
-    </div>
-
-    <!-- FULLSCREEN LOCK / QUIZ GATES -->
-    <div id="lockcard" class="gate" hidden>
-      <div class="gate-inner">
-        <h2>Tivi đang bị khóa</h2>
-        <div id="lockmsg" class="msg"></div>
-        <div id="lockclock" class="clock">00:00</div>
-        <div id="lockreason" class="sub"></div>
-        <button class="link" id="lockunlock">Mở khóa (PIN phụ huynh)</button>
-      </div>
-    </div>
-
-    <div id="quizcard" class="gate" hidden>
-      <div class="gate-inner">
-        <h2 id="quizmeta">Bài tập</h2>
-        <div id="quizprompt" class="msg"></div>
-        <div id="quizopts" class="qopts"></div>
-        <button class="link" id="quizunlock">Bỏ qua (PIN phụ huynh)</button>
       </div>
     </div>
   </section>

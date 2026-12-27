@@ -71,11 +71,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl KidTvStore {
     pub fn open(dir: &Path) -> Result<Self, String> {
         let path = dir.join("kidtv.json");
-        let data = match std::fs::read(&path) {
-            Ok(raw) => serde_json::from_slice(&raw).unwrap_or_default(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => KidData::default(),
-            Err(e) => return Err(format!("Không đọc được {}: {e}", path.display())),
-        };
+        let data = crate::guard::load_or_backup(&path)?;
         Ok(Self { path, data: Mutex::new(data), cache: Mutex::default() })
     }
 
@@ -161,7 +157,8 @@ impl KidTvStore {
             let vids = match cached {
                 Some(v) => v,
                 None => {
-                    let fetched = fetch_feed(http, &ch.channel_id, &ch.name).await.unwrap_or_default();
+                    // Lỗi mạng thì không lưu tạm, để lần sau tải lại
+                    let Some(fetched) = fetch_feed(http, &ch.channel_id, &ch.name).await else { continue };
                     lock(&self.cache)
                         .insert(ch.channel_id.clone(), CachedFeed { fetched: Instant::now(), videos: fetched.clone() });
                     fetched
@@ -259,6 +256,8 @@ async fn fetch_feed(http: &reqwest::Client, channel_id: &str, channel_name: &str
         .get(format!("https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))
         .send()
         .await
+        .ok()?
+        .error_for_status()
         .ok()?
         .text()
         .await
