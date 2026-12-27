@@ -3,393 +3,425 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b101b" id="metaTheme">
-<title>Hướng dẫn cài đặt &amp; sử dụng — Remote Tivi (Kit-SmartTV)</title>
-<meta name="description" content="Hướng dẫn cài đặt và sử dụng Remote Tivi (Kit-SmartTV) 100% Rust: điều khiển Samsung, LG, Xiaomi/Redmi, tự đếm giờ xem TV, khóa đỏ toàn màn hình, giải bài tập Lớp 1–5 và KidTiVi kênh YouTube sạch.">
-<script>
-  (function () {
-    try {
-      var saved = localStorage.getItem('kitsmarttv_guide_theme');
-      var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-      document.documentElement.setAttribute('data-theme', saved || (light ? 'light' : 'dark'));
-    } catch (e) {}
-  })();
-</script>
+<meta name="theme-color" content="#d9e6e3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#12232a" media="(prefers-color-scheme: dark)">
+<title>Remote Tivi: điều khiển tivi và hẹn giờ xem cho con</title>
+<meta name="description" content="Hướng dẫn cài Remote Tivi: biến điện thoại thành điều khiển cho tivi LG, Samsung, Xiaomi/Redmi, hẹn giờ xem, giờ ngủ, bài tập lớp 1–5 trên tivi LG. Chạy trong mạng nhà, mã nguồn mở.">
+<meta property="og:title" content="Remote Tivi: hết giờ là tivi tự khóa">
+<meta property="og:description" content="Điều khiển tivi và hẹn giờ xem cho con bằng điện thoại, chạy trong mạng nhà bạn.">
+<meta property="og:image" content="https://oceanhpck.github.io/kit-smarttv/screenshots/01-tv-het-gio.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='5' width='28' height='19' rx='4' fill='%23c91d1d'/><path d='M10 28h12' stroke='%2314303a' stroke-width='3' stroke-linecap='round'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Be+Vietnam+Pro:wght@400;600&display=swap">
 <style>
   :root {
-    --bg: #080d17; --glow1: rgb(37 99 235 / .22); --glow2: rgb(245 158 11 / .14);
-    --bar: rgb(8 13 23 / .84); --card: #101727; --sub: #0b111e; --code: #182235;
-    --border: rgb(148 163 184 / .18); --text: #f8fafc; --body: #d5dfed; --dim: #94a3b8;
-    --primary: #3b82f6; --primary-h: #2563eb; --amber: #f59e0b; --green: #22c55e; --red: #ef4444;
-    --warn-bg: rgb(245 158 11 / .12); --warn-bd: rgb(245 158 11 / .4); --warn-tx: #fde68a;
-    --shadow: 0 14px 36px rgb(0 0 0 / .35);
+    color-scheme: light dark;
+    --wall: #d9e6e3; --floor: #f7faf9; --ink: #14303a; --soft: #476069; --line: #b4c8c4;
+    --shelf: #40555e; --field: #e6efed; --link: #1d4f91; --red: #c91d1d; --quiz: #1e3a8a; --sun: #ffc93c;
+    --display: "Baloo 2", "Be Vietnam Pro", system-ui, sans-serif;
+    --text: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  html[data-theme="light"] {
-    --bg: #f4f7fb; --glow1: rgb(37 99 235 / .1); --glow2: rgb(245 158 11 / .1);
-    --bar: rgb(255 255 255 / .88); --card: #ffffff; --sub: #f8fafc; --code: #eef2ff;
-    --border: #dce4f0; --text: #0f172a; --body: #334155; --dim: #64748b;
-    --primary: #2563eb; --primary-h: #1d4ed8; --amber: #d97706; --green: #16a34a; --red: #dc2626;
-    --warn-bg: #fffbeb; --warn-bd: #fcd34d; --warn-tx: #78350f;
-    --shadow: 0 8px 24px rgb(15 23 42 / .07);
+  @media (prefers-color-scheme: dark) {
+    :root { --wall: #12232a; --floor: #182c34; --ink: #eaf3f1; --soft: #a5bcc0; --line: #35505a;
+            --shelf: #4b6670; --field: #0f1e24; --link: #9cc4ff; }
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0; color: var(--body); background-color: var(--bg);
-    background-image:
-      radial-gradient(680px 380px at 18% -60px, var(--glow1), transparent 70%),
-      radial-gradient(540px 340px at 85% 40px, var(--glow2), transparent 70%);
-    background-repeat: no-repeat;
-    font: 15.5px/1.72 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+  body { margin: 0; background: var(--floor); color: var(--ink); font: 17px/1.7 var(--text); }
+  h1, h2, h3 { font-family: var(--display); font-weight: 800; line-height: 1.15; margin: 0; text-wrap: balance; }
+  a { color: var(--link); text-underline-offset: 3px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .page { width: min(1080px, 100% - 40px); margin: 0 auto; }
+
+  /* Phòng khách: tường, tivi, kệ */
+  .room { background: var(--wall); padding: 22px 0 0; }
+  .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; }
+  .top strong { font: 800 22px/1.4 var(--display); }
+  .intro { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 48px; align-items: end; margin: 44px 0 32px; }
+  h1 { font-size: clamp(42px, 6.4vw, 76px); letter-spacing: -.02em; line-height: 1; }
+  .intro p { margin: 0; max-width: 46ch; font-size: 18px; }
+
+  .tv { container-type: inline-size; background: #0a0f12; padding: 10px 10px 16px; border-radius: 14px;
+        width: min(100%, 860px); margin: 0 auto; }
+  .screen { position: relative; aspect-ratio: 16/9; overflow: hidden; border-radius: 6px; color: #fff;
+            display: grid; place-items: center; text-align: center; background: #000; }
+  .screen > div { width: 100%; height: 100%; padding: 3cqw 5cqw; display: flex; flex-direction: column;
+                  align-items: center; justify-content: center; gap: 2.2cqw; }
+  .screen h2 { font-size: max(21px, 5.6cqw); }
+  .screen p { margin: 0; font-size: max(13px, 2.1cqw); line-height: 1.4; }
+  .screen button { background: #1e294b; color: #fff; border: 0; border-radius: 1.4cqw; font-weight: 600;
+                   font-size: max(14px, 2.4cqw); padding: max(8px, 1.4cqw) max(14px, 3cqw); min-height: 40px; }
+  .screen button:hover, .screen button:focus-visible { background: #fff; color: #1e294b; }
+  .row { display: flex; flex-wrap: wrap; justify-content: center; gap: max(8px, 1.6cqw); }
+  #s-lock { background: radial-gradient(circle at 50% 35%, #c91d1d, #8b0f0f); }
+  #s-quiz { background: radial-gradient(circle at 50% 35%, #1e3a8a, #0f172a); }
+  #s-ok { background: radial-gradient(circle at 50% 35%, #15803d, #052e16); }
+  .answers { display: grid; grid-template-columns: 1fr 1fr; gap: max(8px, 1.6cqw); width: min(100%, 60cqw); }
+  .screen #s-play { padding: 0; }
+  #s-play svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #s-play p { position: absolute; right: 2cqw; top: 2cqw; background: rgb(10 15 18 / .78); border-radius: 1cqw;
+              padding: .6cqw 1.6cqw; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #s-off p { color: #8fa3a9; }
+
+  .shelf { margin-top: 0; background: var(--floor); }
+  .shelf::before { content: ""; display: block; height: 14px; background: var(--shelf); }
+  .phone { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding: 22px 0 0; }
+  .phone span { color: var(--soft); margin-right: 6px; }
+  .phone button { background: var(--field); border: 1px solid var(--line); border-radius: 999px;
+                  padding: 8px 18px; min-height: 44px; font-weight: 600; }
+  .phone button:hover { border-color: var(--ink); }
+
+  /* Nội dung: tiêu đề bên trái, hướng dẫn bên phải */
+  section.part { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px 56px;
+                 padding: 72px 0 0; }
+  section.part > h2 { font-size: 31px; }
+  .body > :first-child { margin-top: 0; }
+  .body p, .body li { max-width: 68ch; }
+  .body h3 { font-size: 22px; font-weight: 600; margin: 34px 0 8px; }
+  .body ol, .body ul { padding-left: 1.3em; margin: 12px 0; }
+  .body li { margin: 10px 0; padding-left: 4px; }
+  .body li::marker { font-weight: 600; }
+  .note { border-left: 5px solid var(--sun); padding: 2px 0 2px 18px; margin: 24px 0; max-width: 66ch; }
+
+  .brands { display: grid; gap: 0; }
+  .brands div { display: grid; grid-template-columns: 150px 1fr; gap: 4px 24px; padding: 20px 0; border-top: 1px solid var(--line); }
+  .brands div:first-child { padding-top: 0; border: 0; }
+  .brands h3 { margin: 0; font-weight: 800; }
+  .brands p { margin: 0; }
+  .brands b { font-weight: 600; display: block; }
+
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+  .pick button { background: none; border: 2px solid var(--line); border-radius: 10px; padding: 8px 18px; min-height: 48px; font-weight: 600; }
+  .pick button[aria-selected=true] { background: var(--ink); border-color: var(--ink); color: var(--floor); }
+  .js .machine > h3 { display: none; }
+  .get { display: inline-block; background: var(--link); color: var(--floor); font-weight: 600; text-decoration: none;
+         border-radius: 10px; padding: 10px 20px; }
+  .get:hover { text-decoration: underline; }
+
+  code { font: .9em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--field);
+         padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+  .cmd { position: relative; margin: 10px 0 16px; }
+  .cmd pre { margin: 0; background: #0d2129; color: #eaf3f1; border-radius: 10px; padding: 16px 18px; overflow-x: auto; }
+  .cmd code { background: none; padding: 0; overflow-wrap: normal; }
+  .cmd button { display: block; margin-top: 6px; background: none; border: 0; padding: 6px 0; min-height: 36px;
+                font-size: 15px; font-weight: 600; color: var(--link); text-decoration: underline; text-underline-offset: 3px; }
+
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 24px 0; }
+  figure { margin: 0; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 6px; }
+  figcaption { font-size: 15px; color: var(--soft); margin-top: 6px; line-height: 1.5; }
+
+  details { border-top: 1px solid var(--line); }
+  details:last-of-type { border-bottom: 1px solid var(--line); }
+  summary { cursor: pointer; font-weight: 600; padding: 15px 0; }
+  details p { margin: 0 0 18px; }
+
+  footer { margin-top: 88px; background: var(--wall); padding: 32px 0; }
+  footer p { margin: 0; }
+
+  @media (max-width: 800px) {
+    .intro, section.part { grid-template-columns: minmax(0, 1fr); }
+    .intro { margin: 28px 0 24px; }
+    section.part { padding-top: 56px; }
+    .brands div { grid-template-columns: 1fr; }
   }
-  a { color: var(--primary); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-
-  .topbar {
-    position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px;
-    padding: 12px 20px; background: var(--bar); backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border);
+  @media (max-width: 560px) {
+    body { font-size: 16px; }
+    .page { width: calc(100% - 32px); }
+    .shots { grid-template-columns: 1fr; }
+    .screen { aspect-ratio: 4/3.2; }
+    .phone span { width: 100%; text-align: center; margin: 0; }
+    .answers { width: 88%; }
   }
-  .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 15px;
-           letter-spacing: .04em; color: var(--text); margin-right: auto; text-decoration: none !important; }
-  .brand-badge { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
-                 background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: #fff; font-size: 16px; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 11px;
-         border: 1px solid var(--border); background: var(--card); color: var(--text);
-         font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; text-decoration: none !important; }
-  .btn:hover { border-color: var(--primary); }
-  .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
-  .btn-primary:hover { background: var(--primary-h); }
-
-  .container { max-width: 920px; margin: 0 auto; padding: 28px 18px 80px; }
-
-  .hero { text-align: center; padding: 18px 0 26px; }
-  .pill { display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
-          background: rgb(59 130 246 / .15); border: 1px solid rgb(59 130 246 / .35); color: var(--primary); margin-bottom: 14px; }
-  h1 { margin: 0 0 12px; font-size: clamp(26px, 4.4vw, 40px); line-height: 1.22; color: var(--text); font-weight: 900; }
-  .hero p { max-width: 720px; margin: 0 auto 20px; font-size: 16.5px; color: var(--dim); }
-  .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 22px; }
-
-  .toc { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 28px; }
-  .toc a { padding: 7px 13px; border-radius: 999px; background: var(--card); border: 1px solid var(--border);
-           color: var(--text); font-size: 13.5px; font-weight: 600; text-decoration: none; }
-  .toc a:hover { border-color: var(--primary); color: var(--primary); }
-
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 20px;
-          padding: 24px; margin-bottom: 20px; box-shadow: var(--shadow); }
-  .card h2 { margin: 0 0 8px; font-size: 21px; color: var(--text); line-height: 1.3; }
-  .card h3 { margin: 18px 0 8px; font-size: 16.5px; color: var(--text); }
-  .sub { color: var(--dim); margin: 0 0 16px; font-size: 14.5px; }
-
-  .fig { margin: 16px 0 6px; padding: 12px; background: var(--sub); border: 1px solid var(--border);
-         border-radius: 16px; text-align: center; }
-  .fig img { width: 100%; height: auto; border-radius: 10px; display: block; }
-  .fig figcaption { margin-top: 10px; font-size: 13.5px; color: var(--dim); }
-
-  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 14px 0; }
-  .mini { background: var(--sub); border: 1px solid var(--border); border-radius: 14px; padding: 15px 16px; }
-  .mini b { display: block; color: var(--text); margin-bottom: 4px; font-size: 15px; }
-  .mini p { margin: 0; font-size: 13.8px; color: var(--dim); }
-
-  .steps { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 12px; }
-  .steps li { background: var(--sub); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; }
-  .step-tag { display: inline-block; padding: 2px 9px; border-radius: 7px; margin-right: 8px;
-              background: var(--primary); color: #fff; font-size: 12px; font-weight: 800; vertical-align: 1px; }
-
-  code { background: var(--code); color: var(--primary); padding: 2px 6px; border-radius: 6px;
-         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
-  pre { margin: 10px 0 4px; padding: 14px 16px; border-radius: 12px; background: var(--code);
-        border: 1px solid var(--border); overflow-x: auto; line-height: 1.55; }
-  pre code { background: none; padding: 0; color: var(--text); font-size: 13.5px; }
-
-  .warn { margin: 14px 0 4px; padding: 14px 16px; border-radius: 14px;
-          background: var(--warn-bg); border: 1px solid var(--warn-bd); color: var(--warn-tx); font-size: 14px; }
-
-  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
-  th { color: var(--text); font-weight: 700; background: var(--sub); }
-
-  details { background: var(--sub); border: 1px solid var(--border); border-radius: 14px;
-            padding: 12px 16px; margin-bottom: 10px; }
-  summary { cursor: pointer; font-weight: 700; color: var(--text); }
-  details p { margin: 10px 0 2px; font-size: 14.2px; }
-
-  footer { text-align: center; color: var(--dim); font-size: 13.5px; padding-top: 16px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
+<script>document.documentElement.className = 'js';</script>
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="#">
-    <span class="brand-badge">🛡️</span>
-    <span>KIT-SMARTTV · REMOTE TIVI</span>
-  </a>
-  <button class="btn" id="themeBtn" type="button">☀️ Sáng</button>
-  <a class="btn btn-primary" href="https://github.com/OceanHpCK/kit-smarttv" target="_blank" rel="noopener">GitHub →</a>
+<header class="room">
+  <div class="page">
+    <div class="top">
+      <strong>Remote Tivi</strong>
+      <span><a href="#cai-dat">Cài đặt</a> &nbsp; <a href="#hoi-dap">Hỏi đáp</a> &nbsp; <a href="https://github.com/OceanHpCK/kit-smarttv">Mã nguồn</a></span>
+    </div>
+    <div class="intro">
+      <h1>Hết giờ là tivi tự khóa</h1>
+      <p>Biến điện thoại của bố mẹ thành điều khiển tivi, đặt giờ xem mỗi ngày cho con. Mọi thứ chạy trong mạng nhà, không cần tài khoản. Bấm thử chiếc tivi LG bên dưới.</p>
+    </div>
+    <div class="tv">
+      <div class="screen">
+        <div id="s-play">
+          <svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Phim hoạt hình: cánh diều bay trên đồi">
+            <rect width="160" height="90" fill="#7cc6e8"/><circle cx="30" cy="24" r="10" fill="#ffc93c"/>
+            <path d="M0 66q40-26 84-6t76-10v40H0z" fill="#4fa66b"/><path d="M0 78q50-20 96-4t64-6v22H0z" fill="#2f7f52"/>
+            <path d="M96 20l13 8-7 15-13-9z" fill="#e4572e"/><path d="M96 20l6 23M89 34l20-6" stroke="#fff" stroke-width=".8"/>
+            <path d="M102 43q-14 12-22 14t-14 13" fill="none" stroke="#fff" stroke-width=".6"/>
+            <circle cx="64" cy="67" r="4" fill="#f3c9a0"/><path d="M59 80q0-9 5-9t5 9z" fill="#1e3a8a"/>
+          </svg>
+          <p id="left">Còn 00:08</p>
+        </div>
+        <div id="s-lock" hidden>
+          <h2 id="lock-title">Hết giờ xem hôm nay rồi!</h2>
+          <p id="lock-sub">Đã xem 60 phút hôm nay</p>
+          <div class="row"><button id="off">Con nghỉ, tắt tivi</button><button id="extra">Con xin xem thêm</button></div>
+        </div>
+        <div id="s-quiz" hidden>
+          <p>Giải đúng được thêm 15 phút</p>
+          <h2 id="question"></h2>
+          <div class="answers" id="answers"></div>
+        </div>
+        <div id="s-ok" hidden><h2>Chính xác!</h2><p>Con được xem thêm 15 phút</p></div>
+        <div id="s-off" hidden><p>Tivi đã tắt</p><button id="on">Bật lại</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="shelf">
+    <div class="page phone">
+      <span>Trên điện thoại bố mẹ:</span>
+      <button data-lock="Bố mẹ vừa khóa TV">Khóa TV ngay</button>
+      <button data-lock="Ra ăn cơm thôi con ơi!">Ra ăn cơm</button>
+      <button id="bonus">Thưởng 15 phút</button>
+    </div>
+  </div>
 </header>
 
-<main class="container">
-  <section class="hero">
-    <span class="pill">v0.2.2 · 100% Rust · Self-hosted trong LAN · Không cần cài app trên TV</span>
-    <h1>Hướng dẫn cài đặt &amp; sử dụng Remote Tivi (Kit-SmartTV)</h1>
-    <p>Điều khiển TV <strong>Samsung, LG, Xiaomi/Redmi</strong>, tự đếm giờ xem hàng ngày, khóa đỏ toàn màn hình, giải bài tập <strong>Lớp 1–5</strong> bằng remote TV thật, báo cáo 7 ngày, Telegram và <strong>KidTiVi</strong> kênh YouTube sạch.</p>
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="#cai-dat">🚀 Bắt đầu cài đặt (3–5 phút)</a>
-      <a class="btn" href="https://github.com/OceanHpCK/kit-smarttv" target="_blank" rel="noopener">📦 Mã nguồn GitHub</a>
-      <a class="btn" href="https://github.com/OceanHpCK/kit-smarttv/actions" target="_blank" rel="noopener">⬇️ Tải bản dựng (.apk / .exe / .deb)</a>
-    </div>
-    <nav class="toc">
-      <a href="#quy-trinh">🗺️ Sơ đồ hoạt động</a>
-      <a href="#tuong-thich">📺 Hãng TV hỗ trợ</a>
-      <a href="#cai-dat">💻 Cài đặt Server/App</a>
-      <a href="#hen-gio">⏱️ Hẹn giờ &amp; Bài tập</a>
-      <a href="#kidtivi">🎬 KidTiVi (Kênh sạch)</a>
-      <a href="#telegram-4g">✈️ Telegram &amp; 4G</a>
-      <a href="#doi-pin">🔐 Đổi mã PIN</a>
-      <a href="#faq">🛠️ Xử lý lỗi &amp; FAQ</a>
-    </nav>
-  </section>
-
-  <!-- 1. SƠ ĐỒ HOẠT ĐỘNG -->
-  <section id="quy-trinh" class="card">
-    <h2>🗺️ 1. Kiến trúc &amp; Quy trình hoạt động</h2>
-    <p class="sub">Hệ thống chạy hoàn toàn trong mạng Wi-Fi / LAN nhà bạn. Không cần đăng ký tài khoản, không thu thập dữ liệu, không cần cài ứng dụng nào lên TV.</p>
-    <figure class="fig">
-      <img src="architecture.svg" alt="Sơ đồ kiến trúc và quy trình hoạt động Remote Tivi (Kit-SmartTV)">
-      <figcaption>Hình 1: Điện thoại phụ huynh ↔ Bộ trung tâm Rust (cổng 8770) ↔ Smart TV cùng mạng LAN và quy trình 4 bước khóa/giải bài tập trên TV.</figcaption>
-    </figure>
-    <div class="grid2">
-      <div class="mini">
-        <b>📱 Điện thoại phụ huynh (iPhone / Android)</b>
-        <p>Mở trình duyệt vào <code>http://&lt;IP-Server&gt;:8770</code> (thêm ra màn hình chính như app) để điều khiển, đặt giờ, xem báo cáo 7 ngày, thưởng +15p hoặc bắn cảnh báo đỏ.</p>
+<main class="page">
+  <section class="part" id="tivi">
+    <h2>Nhà bạn dùng tivi gì?</h2>
+    <div class="body">
+      <div class="brands">
+        <div><h3>LG</h3><p><b>Điều khiển, đếm giờ và khóa đầy đủ</b> Màn hình đỏ khi hết giờ, bài tập trên tivi, kênh YouTube chọn lọc, nhắc trước 10 và 2 phút, đếm theo từng ứng dụng.</p></div>
+        <div><h3>Samsung</h3><p><b>Điều khiển, đếm giờ, tắt tivi khi hết giờ</b> Không hiện được màn hình đỏ, bài tập và kênh YouTube chọn lọc.</p></div>
+        <div><h3>Xiaomi, Redmi</h3><p><b>Chỉ điều khiển</b> Tivi không cho biết màn hình đang bật hay tắt nên chưa đếm giờ và khóa được. Chỉ dùng với bản nội địa (PatchWall), chưa hỗ trợ Google TV quốc tế.</p></div>
       </div>
-      <div class="mini">
-        <b>🖥️ Bộ trung tâm Rust (chạy 24/24)</b>
-        <p>Chạy nhẹ ~1.5 MB trên Linux (`.deb` / Container Debian), Windows (`.exe`) hoặc điện thoại Android (`.apk` / Termux). Tự đếm giờ, nhắc trước 10p &amp; 2p, sinh đề Lớp 1–5.</p>
-      </div>
-      <div class="mini">
-        <b>📺 Smart TV trong nhà</b>
-        <p>Khi hết giờ hoặc đến bài tập, TV tự mở màn hình đỏ khóa / màn hình bài tập toàn màn hình. Bé dùng chính <strong>remote TV thật (Mũi tên + OK)</strong> để giải bài.</p>
-      </div>
-      <div class="mini">
-        <b>🎬 KidTiVi &amp; Telegram</b>
-        <p>Kênh YouTube sạch không có ô tìm kiếm tự do, chặn Shorts, lưu lịch sử video bé đã xem; đồng thời gửi cảnh báo Telegram khi bé cố mở TV quá giờ.</p>
-      </div>
-    </div>
-
-    <h3>📸 Ảnh chụp màn hình thực tế khi chạy ứng dụng</h3>
-    <div class="grid2">
-      <figure class="fig" style="margin:0">
-        <img src="screenshots/01-tv-het-gio.png" alt="Màn hình đỏ hết giờ xem TV" loading="lazy">
-        <figcaption>Màn hình đỏ hết giờ xem + nút <em>Con xin xem thêm</em></figcaption>
-      </figure>
-      <figure class="fig" style="margin:0">
-        <img src="screenshots/02-tv-bai-tap.png" alt="Màn hình bài tập Toán Lớp 1 trên TV" loading="lazy">
-        <figcaption>Bài tập Lớp 1–5 chọn đáp án bằng remote TV</figcaption>
-      </figure>
-      <figure class="fig" style="margin:0">
-        <img src="screenshots/03-tv-khoa-phat.png" alt="Màn hình đỏ khóa phạt đếm ngược khi giải sai" loading="lazy">
-        <figcaption>Trả lời sai bị khóa phạt đếm ngược + hiện đáp án đúng</figcaption>
-      </figure>
-      <figure class="fig" style="margin:0">
-        <img src="screenshots/04-tv-ra-an-com.png" alt="Cảnh báo đỏ tức thì Ra ăn cơm trên TV" loading="lazy">
-        <figcaption>Bắn cảnh báo đỏ 1 chạm <em>🍚 Ra ăn cơm</em> lên TV</figcaption>
-      </figure>
+      <p class="note">Phần mềm mới được kiểm tra tự động với tivi giả lập. Tivi của bạn có thể chạy khác: gặp lỗi, hãy <a href="https://github.com/OceanHpCK/kit-smarttv/issues">báo trên GitHub</a> kèm hãng và đời tivi.</p>
     </div>
   </section>
 
-  <!-- 2. PHẠM VI HỖ TRỢ TV -->
-  <section id="tuong-thich" class="card">
-    <h2>📺 2. Phạm vi hỗ trợ theo từng hãng TV</h2>
-    <p class="sub">Không cần cài thêm app trên TV — chỉ cần nối TV chung mạng Wi-Fi/LAN với máy chạy bộ trung tâm.</p>
-    <table>
-      <thead>
-        <tr>
-          <th>Hãng TV</th>
-          <th>Giao thức LAN</th>
-          <th>Tính năng hỗ trợ</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><strong>LG (webOS)</strong></td>
-          <td>SSAP (WSS 3001 / WS 3000)</td>
-          <td><strong>Đầy đủ nhất</strong>: phím, media, âm lượng số, HDMI, nhập chữ, đọc app đang mở, nhắc 10p/2p (<code>createToast</code>), mở màn hình đỏ <code>/tv/&lt;id&gt;</code> &amp; KidTiVi <code>/kidtv/&lt;id&gt;</code>, kéo về nhanh 2–3 giây.</td>
-        </tr>
-        <tr>
-          <td><strong>Samsung (Tizen)</strong></td>
-          <td>REST 8001 + WSS 8002</td>
-          <td>Phím, media, thêm/mở app thủ công, đếm giờ và <strong>tắt TV</strong> khi hết giờ. Không hiện được màn hình đỏ, bài tập và KidTiVi.</td>
-        </tr>
-        <tr>
-          <td><strong>Xiaomi / Redmi</strong></td>
-          <td>MIUI TV / PatchWall (HTTP 6095)</td>
-          <td>Phím cơ bản, danh sách app. Chưa đếm giờ và khóa được (chỉ hỗ trợ bản nội địa MIUI TV/PatchWall; bản Android TV / Google TV quốc tế chưa hỗ trợ).</td>
-        </tr>
-      </tbody>
-    </table>
-    <div class="warn">
-      <strong>💡 Lưu ý ghép nối lần đầu:</strong> Khi bạn bấm phím đầu tiên, TV Samsung và LG sẽ hiện bảng hỏi quyền truy cập — hãy cầm remote TV chọn <strong>Cho phép (Allow / Accept)</strong>. Với LG, nếu không thấy bảng hỏi, vào <em>Cài đặt → Mạng → bật LG Connect Apps</em>.
+  <section class="part" id="cai-dat">
+    <h2>Cài lên một máy luôn bật</h2>
+    <div class="body">
+      <p>Chọn một máy ở nhà bật suốt ngày, cùng mạng với tivi. Máy này đếm giờ và gửi lệnh; điện thoại bố mẹ chỉ cần mở trang web của nó. Không phải cài gì lên tivi.</p>
+      <div class="pick" role="tablist" aria-label="Loại máy" hidden>
+        <button role="tab" id="t-android" aria-controls="android">Điện thoại Android cũ</button>
+        <button role="tab" id="t-linux" aria-controls="linux">Máy Linux</button>
+        <button role="tab" id="t-windows" aria-controls="windows">Máy Windows</button>
+      </div>
+
+      <div class="machine" id="android" role="tabpanel" aria-labelledby="t-android">
+        <h3>Điện thoại Android cũ</h3>
+        <ol>
+          <li>Cài <a href="https://f-droid.org/packages/com.termux/">Termux</a> và <a href="https://f-droid.org/packages/com.termux.boot/">Termux:Boot</a>, cả hai từ F-Droid. Mở Termux:Boot một lần.</li>
+          <li>Mở Termux, dán lần lượt để tải và chạy (máy 64-bit):
+            <div class="cmd"><pre><code>curl -L -o ~/remote-tivi-hub https://github.com/OceanHpCK/kit-smarttv/raw/main/hub/ban-chay/remote-tivi-hub-android
+chmod +x ~/remote-tivi-hub
+termux-wake-lock
+~/remote-tivi-hub</code></pre></div>
+            Màn hình hiện địa chỉ web và mã PIN. Ghi lại cả hai.</li>
+          <li>Để tự chạy mỗi khi mở máy, bấm Ctrl+C rồi dán:
+            <div class="cmd"><pre><code>mkdir -p ~/.termux/boot
+printf '#!/data/data/com.termux/files/usr/bin/sh\ntermux-wake-lock\nwhile true; do ~/remote-tivi-hub; sleep 5; done\n' &gt; ~/.termux/boot/remote-tivi
+chmod +x ~/.termux/boot/remote-tivi</code></pre></div></li>
+          <li>Trong Cài đặt Android, đặt pin của Termux và Termux:Boot thành <b>Không hạn chế</b>. Máy Xiaomi, Oppo, Vivo bật thêm <b>Tự khởi chạy</b>. Khởi động lại máy để kiểm tra.</li>
+        </ol>
+      </div>
+
+      <div class="machine" id="linux" role="tabpanel" aria-labelledby="t-linux">
+        <h3>Máy Linux</h3>
+        <ol>
+          <li>Tải bản cho máy x86-64:
+            <div class="cmd"><pre><code>mkdir -p ~/.local/bin ~/.config/systemd/user
+curl -L -o ~/.local/bin/remote-tivi-hub https://github.com/OceanHpCK/kit-smarttv/raw/main/hub/ban-chay/remote-tivi-hub-linux
+chmod +x ~/.local/bin/remote-tivi-hub</code></pre></div></li>
+          <li>Cho chạy nền và tự chạy khi mở máy:
+            <div class="cmd"><pre><code>printf '[Unit]\nDescription=Remote Tivi\n[Service]\nExecStart=%%h/.local/bin/remote-tivi-hub\nRestart=always\nRestartSec=5\n[Install]\nWantedBy=default.target\n' &gt; ~/.config/systemd/user/remote-tivi.service
+systemctl --user enable --now remote-tivi
+loginctl enable-linger</code></pre></div></li>
+          <li>Xem địa chỉ web và mã PIN:
+            <div class="cmd"><pre><code>journalctl --user -u remote-tivi</code></pre></div>
+            Máy có tường lửa thì mở cổng 8770 cho mạng nhà.</li>
+        </ol>
+      </div>
+
+      <div class="machine" id="windows" role="tabpanel" aria-labelledby="t-windows">
+        <h3>Máy Windows</h3>
+        <ol>
+          <li>Tải file rồi chép vào một thư mục cố định.
+            <p><a class="get" href="https://github.com/OceanHpCK/kit-smarttv/raw/main/hub/ban-chay/remote-tivi-hub.exe">Tải remote-tivi-hub.exe</a></p></li>
+          <li>Mở file. Tường lửa Windows hỏi thì chỉ cho phép <b>Mạng riêng tư</b>. Cửa sổ hiện địa chỉ web và mã PIN.</li>
+          <li>Để tự chạy khi đăng nhập: bấm Win+R, gõ <code>shell:startup</code>, đặt lối tắt của file vào thư mục vừa mở.</li>
+        </ol>
+      </div>
+
+      <p class="note">Đang dùng bản cũ? Dừng chương trình, thay file mới rồi chạy lại. Mã PIN, danh sách tivi và luật giờ xem được giữ nguyên.</p>
     </div>
   </section>
 
-  <!-- 3. CÀI ĐẶT -->
-  <section id="cai-dat" class="card">
-    <h2>💻 3. Hướng dẫn cài đặt (Linux · Windows · Android)</h2>
-    <p class="sub">Chọn 1 máy ở nhà bật 24/24 cùng Wi-Fi/LAN với TV để làm bộ trung tâm.</p>
-
-    <h3>A. Linux (Debian / Ubuntu / Mini PC / Container Droidspaces)</h3>
-    <ul class="steps">
-      <li><span class="step-tag">Cách 1 · File .deb</span><strong>Đóng gói &amp; cài đặt 1 lệnh (tự tạo systemd chạy 24/24):</strong>
-        <pre><code>bash packaging/build-deb.sh
-sudo apt install ./dist/remote-tivi-hub_0.2.0_amd64.deb
-sudo journalctl -u remote-tivi-hub.service -n 10 --no-pager   # xem địa chỉ &amp; mã PIN</code></pre>
-      </li>
-      <li><span class="step-tag">Cách 2 · Chạy trực tiếp</span><strong>Biên dịch từ mã nguồn Rust:</strong>
-        <pre><code>cargo build --release -p remote-tivi-hub
-./target/release/remote-tivi-hub --cong 8770 --dia-chi http://&lt;IP-LAN&gt;:8770</code></pre>
-      </li>
-    </ul>
-
-    <h3>B. Windows (PC / Laptop / Mini PC Windows 10–11)</h3>
-    <ul class="steps">
-      <li><span class="step-tag">Bước 1</span>Tải <code>remote-tivi-hub.exe</code> (hoặc biên dịch bằng <code>bash packaging/build-windows.sh</code> / <code>cargo build --release -p remote-tivi-hub</code> trên Windows).</li>
-      <li><span class="step-tag">Bước 2</span>Chạy file <code>remote-tivi-hub.exe</code>. Nếu Windows Firewall hỏi quyền mạng → chọn <strong>Mạng riêng tư (Private networks) → Allow</strong>. Màn hình sẽ in ra địa chỉ <code>http://192.168.x.x:8770</code> và <strong>mã PIN 6 số</strong>.</li>
-      <li><span class="step-tag">Bước 3</span>Để tự chạy khi mở máy: nhấn <code>Win + R</code> → gõ <code>shell:startup</code> → đặt shortcut của <code>remote-tivi-hub.exe</code> vào thư mục đó.</li>
-    </ul>
-
-    <h3>C. Điện thoại Android (File <code>.apk</code> gốc hoặc Termux)</h3>
-    <ul class="steps">
-      <li><span class="step-tag">Cách 1 · App .apk</span>Cài file <code>.apk</code> (xuất từ <code>bash packaging/build-apk.sh</code> hoặc tải ở GitHub Actions). App viết 100% lõi Rust + Tauri v2, tự nhúng sẵn bộ trung tâm cổng <code>8770</code>. Hãy vào <em>Cài đặt → Ứng dụng → Pin</em> đặt <strong>Không hạn chế</strong> và bật <strong>Tự khởi chạy</strong> (Xiaomi/Oppo/Vivo).</li>
-      <li><span class="step-tag">Cách 2 · Termux</span>Dùng binary <code>hub/ban-chay/remote-tivi-hub-android</code> cùng Termux + Termux:Boot (xem chi tiết tại <a href="https://github.com/OceanHpCK/kit-smarttv/blob/main/hub/README.md" target="_blank" rel="noopener">hub/README.md</a>).</li>
-    </ul>
-
-    <h3>D. Kết nối trên điện thoại bố mẹ (iPhone / Android)</h3>
-    <ul class="steps">
-      <li><span class="step-tag">Bước 1</span>Nối cùng Wi-Fi, mở trình duyệt vào <code>http://&lt;IP-May-Chu&gt;:8770</code> và nhập <strong>mã PIN</strong>.</li>
-      <li><span class="step-tag">Bước 2</span>Bấm <strong>Tìm tivi</strong> (hoặc <strong>Nhập IP</strong> nếu server chạy trong container NAT như Droidspaces), rồi bấm 1 phím bất kỳ và chọn <strong>Cho phép</strong> trên TV.</li>
-      <li><span class="step-tag">Bước 3</span>Trên iPhone (Safari): bấm <strong>Chia sẻ → Thêm vào Màn hình chính</strong> để dùng như ứng dụng độc lập.</li>
-    </ul>
-  </section>
-
-  <!-- 4. HẸN GIỜ & BÀI TẬP -->
-  <section id="hen-gio" class="card">
-    <h2>⏱️ 4. Hẹn giờ xem TV, Khung giờ cấm &amp; Giải bài tập (Lớp 1–5)</h2>
-    <p class="sub">Chuyển sang tab <strong>⚙️ Luật &amp; Giờ</strong> trên điện thoại để cấu hình một lần rồi bấm <strong>💾 Lưu toàn bộ luật giám sát</strong>.</p>
-    <div class="grid2">
-      <div class="mini">
-        <b>📅 Tự động canh giờ hàng ngày</b>
-        <p>Bật <em>Tự động đếm giờ mỗi khi TV bật</em> → đặt hạn mức <strong>Ngày thường (T2–T6)</strong> (vd 60p) và <strong>Cuối tuần (T7–CN)</strong> (vd 120p). Hệ thống tự reset về 0 lúc <strong>00:00 giờ VN</strong>, tự nhắc trên TV trước 10p &amp; 2p.</p>
-      </div>
-      <div class="mini">
-        <b>🌙 Giờ ngủ &amp; Giờ học bài</b>
-        <p>Cài khung giờ ngủ buổi tối (vd <code>21:00 – 07:00</code>) và khung giờ học bài (vd <code>19:00 – 20:30</code>). Tới giờ là TV tự hiện màn hình đỏ khóa toàn màn hình.</p>
-      </div>
-      <div class="mini">
-        <b>🧠 Bài tập theo lớp (Lớp 1 → 5)</b>
-        <p>Bật <em>Hỏi bài tập định kỳ</em> (vd mỗi 5 phút, sai khóa thêm 1 phút), chọn <strong>Lớp 1–5</strong> và môn <strong>Toán / Tiếng Việt / Tiếng Anh / Tổng hợp</strong>. Bé dùng remote TV chọn 1 trong 4 đáp án.</p>
-      </div>
-      <div class="mini">
-        <b>🙋 Con xin xem thêm &amp; Thao tác nhanh</b>
-        <p>Bé có thể bấm <strong>Con xin xem thêm</strong> trên màn hình đỏ TV (giới hạn lượt/ngày), giải đúng 1 bài tập được cộng phút thưởng. Bố mẹ có nút <strong>🎁 +15p</strong>, <strong>👔 Bố Mẹ xem (2h)</strong>, <strong>💬 Ra ăn cơm / Đi ngủ thôi</strong>.</p>
-      </div>
-    </div>
-    <div class="warn">
-      <strong>🛡️ Nhà có đầu TVBox / TV360 gắn cổng HDMI?</strong> Vào mục <em>Loại trừ App / cổng HDMI</em> ở tab <strong>⚙️ Luật &amp; Giờ</strong>, bấm <strong>+ Thêm app đang mở trên TV</strong> (hoặc nhập vd <code>com.webos.app.hdmi1</code>) để cổng đó không bị tính giờ và không bị kéo về màn đỏ.
+  <section class="part" id="ket-noi">
+    <h2>Nối điện thoại với tivi</h2>
+    <div class="body">
+      <ol>
+        <li>Điện thoại vào cùng Wi-Fi, mở địa chỉ vừa ghi lại (dạng <code>http://192.168.x.x:8770</code>) và nhập mã PIN.</li>
+        <li>Bật tivi, bấm <b>Tìm tivi</b>. Không thấy thì bấm <b>Nhập địa chỉ IP</b>, xem IP trong phần Mạng của tivi.</li>
+        <li>Bấm một phím bất kỳ. Tivi LG và Samsung sẽ hỏi: cầm điều khiển thật chọn <b>Cho phép</b>.</li>
+        <li>Trên iPhone, chọn Chia sẻ rồi <b>Thêm vào MH chính</b> để mở như một ứng dụng.</li>
+      </ol>
+      <p>Nên đặt IP cố định cho máy luôn bật trong phần cài đặt router, để địa chỉ không đổi.</p>
     </div>
   </section>
 
-  <!-- 5. KIDTIVI -->
-  <section id="kidtivi" class="card">
-    <h2>🎬 5. KidTiVi — Kênh YouTube sạch cho bé</h2>
-    <p class="sub">Không có ô tìm kiếm tự do · Tự động lọc bỏ YouTube Shorts · Ghi lại lịch sử từng video bé đã xem.</p>
-    <ul class="steps">
-      <li><span class="step-tag">Bước 1</span>Mở tab <strong>📊 Báo cáo &amp; KidTiVi</strong> trên điện thoại → nhập link kênh YouTube uy tín (vd <code>@POPSKids</code>, <code>https://www.youtube.com/@VTV7</code> hoặc mã kênh <code>UC...</code>) → bấm <strong>+ Thêm kênh</strong>.</li>
-      <li><span class="step-tag">Bước 2</span>Bấm <strong>📺 Bắn KidTiVi lên TV ngay</strong> để mở giao diện chọn video sạch toàn màn hình trên TV (bé dùng mũi tên + OK để chọn video, bấm <code>Back</code> để quay lại).</li>
-      <li><span class="step-tag">Bước 3</span><em>(Tùy chọn cho TV LG)</em> Vào tab <strong>⚙️ Luật &amp; Giờ</strong>, bật <strong>Khóa YouTube gốc → tự chuyển sang KidTiVi</strong>: hễ bé tự mở app YouTube thường, TV sẽ tự kéo về KidTiVi trong 2–3 giây. Khi bố mẹ muốn xem YouTube thường, chỉ cần bấm <strong>👔 Bố Mẹ xem</strong>.</li>
-    </ul>
+  <section class="part" id="gio-xem">
+    <h2>Đặt giờ xem cho con</h2>
+    <div class="body">
+      <p>Mở tab <b>Luật &amp; Giờ</b>, đặt xong nhớ bấm Lưu. Mỗi tivi có luật riêng.</p>
+      <ul>
+        <li><b>Giới hạn mỗi ngày:</b> số phút riêng cho ngày thường và cuối tuần, tính lại từ 0 giờ.</li>
+        <li><b>Giờ ngủ và giờ học:</b> tivi khóa trong khung giờ đó, kể cả qua đêm.</li>
+        <li><b>Hẹn giờ một phiên:</b> xem 15 phút rồi khóa 15 phút, hoặc số phút bạn chọn.</li>
+        <li><b>Bài tập (LG):</b> Toán, Tiếng Việt, Tiếng Anh lớp 1 đến 5. Con chọn đáp án bằng điều khiển tivi.</li>
+        <li><b>Con xin xem thêm (LG):</b> giải đúng một bài được thêm số phút bạn đặt, có giới hạn lượt mỗi ngày.</li>
+      </ul>
+      <div class="shots">
+        <figure><img src="screenshots/02-tv-bai-tap.png" width="1024" height="640" loading="lazy" alt="Bài tập Toán với bốn đáp án trên tivi"><figcaption>Bài tập hiện trên tivi LG</figcaption></figure>
+        <figure><img src="screenshots/03-tv-khoa-phat.png" width="1024" height="640" loading="lazy" alt="Màn hình đỏ đếm ngược sau khi trả lời sai"><figcaption>Trả lời sai: khóa thêm ít phút, rồi hỏi câu mới</figcaption></figure>
+      </div>
+      <h3>Khi bố mẹ muốn xem</h3>
+      <p>Bấm <b>Bố Mẹ xem (2h)</b>: tạm bỏ mọi giới hạn và không tính vào giờ của con. Nếu tivi đang khóa, mở bằng mã PIN trên điện thoại hoặc ngay trên màn hình đỏ của tivi LG.</p>
+      <h3>Đầu thu nối qua HDMI (LG)</h3>
+      <p>Có thể miễn trừ một ứng dụng hoặc cổng HDMI ở cuối tab Luật &amp; Giờ. Lưu ý: mục được miễn trừ vẫn xem được cả khi tivi đang khóa.</p>
+    </div>
   </section>
 
-  <!-- 6. TELEGRAM & 4G -->
-  <section id="telegram-4g" class="card">
-    <h2>✈️ 6. Cảnh báo Telegram &amp; Điều khiển từ xa qua 4G</h2>
-    <h3>Nhận cảnh báo qua Telegram Bot</h3>
-    <ul class="steps">
-      <li><span class="step-tag">Bước 1</span>Mở Telegram, nhắn <code>@BotFather</code> → gõ <code>/newbot</code> để tạo bot và lấy <strong>Bot Token</strong>.</li>
-      <li><span class="step-tag">Bước 2</span>Nhắn <code>@userinfobot</code> để lấy <strong>Chat ID</strong> của bạn, sau đó mở bot bạn vừa tạo bấm <strong>Start</strong>.</li>
-      <li><span class="step-tag">Bước 3</span>Vào tab <strong>⚙️ Luật &amp; Giờ → Cảnh báo Telegram</strong>, dán Bot Token + Chat ID → bấm <strong>💾 Lưu</strong> → bấm <strong>🧪 Gửi thử thông báo Telegram</strong>. Từ giờ hễ bé cố mở TV quá giờ hoặc bấm xin xem thêm, Telegram sẽ báo ngay!</li>
-    </ul>
-
-    <h3>Điều khiển từ xa qua 4G (Cloudflare Tunnel)</h3>
-    <p>Không nên mở trực tiếp cổng <code>8770</code> ra Internet (port-forward router). Cách an toàn nhất là dùng <strong>Cloudflare Tunnel</strong> (hoặc <strong>Tailscale</strong>) trỏ tên miền riêng (vd <code>https://tivi.tenmien.vn</code>) vào <code>http://127.0.0.1:8770</code>, kèm đặt <strong>mã PIN dài 8–12 chữ số</strong>.</p>
+  <section class="part" id="kidtivi">
+    <h2>YouTube chỉ gồm kênh bạn chọn</h2>
+    <div class="body">
+      <p>KidTiVi chạy trên tivi LG: con chỉ thấy video của những kênh bố mẹ đã thêm, không có ô tìm kiếm, video ngắn (Shorts) được lọc bớt. Thời gian xem vẫn tính vào giới hạn trong ngày.</p>
+      <ol>
+        <li>Mở tab <b>Báo cáo &amp; KidTiVi</b>, dán link kênh (ví dụ <code>youtube.com/@VTV7</code>) rồi bấm <b>Thêm kênh</b>.</li>
+        <li>Bấm <b>Bắn KidTiVi lên TV ngay</b>.</li>
+        <li>Muốn chặn YouTube thường, bật <b>Khóa YouTube gốc</b> trong tab Luật &amp; Giờ. Con mở YouTube thì tivi tự chuyển sang KidTiVi.</li>
+      </ol>
+      <p>Tab này cũng có biểu đồ giờ xem 7 ngày và danh sách video con đã xem.</p>
+    </div>
   </section>
 
-  <!-- 7. ĐỔI MÃ PIN -->
-  <section id="doi-pin" class="card">
-    <h2>🔐 7. Cách thay đổi mã PIN (6–20 chữ số)</h2>
-    <ul class="steps">
-      <li><span class="step-tag">Trên trình duyệt</span>Mở tab <strong>🏠 Điều khiển</strong> → kéo xuống cuối bấm <strong>Đổi mã PIN</strong> → nhập mã PIN hiện tại → nhập mã PIN mới (6–20 chữ số, hoặc để trống để tự tạo ngẫu nhiên). Điện thoại đang thao tác vẫn giữ đăng nhập, mọi thiết bị khác tự động đăng xuất.</li>
-      <li><span class="step-tag">Dòng lệnh</span>Dừng tiến trình đang chạy rồi dùng cờ <code>--dat-pin</code> (tự chọn) hoặc <code>--doi-pin</code> (ngẫu nhiên):
-        <pre><code>remote-tivi-hub --dat-pin 24681099
-remote-tivi-hub --doi-pin</code></pre>
-      </li>
-      <li><span class="step-tag">Container Debian</span>Nếu chạy trong container Droidspaces <code>debian</code>:
-        <pre><code>sudo droidspaces --name=debian run -- bash -lc '
-  systemctl stop remote-tivi-hub.service
-  su - duong -c "timeout 2 /usr/local/bin/remote-tivi-hub --cong 8770 --du-lieu /home/duong/.remote-tivi --dat-pin 24681099 || true"
-  systemctl start remote-tivi-hub.service
-  journalctl -u remote-tivi-hub.service -n 6 --no-pager
-'</code></pre>
-      </li>
-    </ul>
+  <section class="part" id="thong-bao">
+    <h2>Nhận tin và điều khiển khi vắng nhà</h2>
+    <div class="body">
+      <h3>Tin nhắn Telegram</h3>
+      <p>Báo khi hết giờ, khi con cố mở lại tivi hoặc xin xem thêm.</p>
+      <ol>
+        <li>Trong Telegram, nhắn <code>@BotFather</code>, gõ <code>/newbot</code> để lấy Bot Token.</li>
+        <li>Nhắn <code>@userinfobot</code> để lấy Chat ID, rồi mở bot vừa tạo và bấm Start.</li>
+        <li>Dán cả hai vào cuối tab Luật &amp; Giờ, bấm Lưu, rồi bấm <b>Gửi thử</b>.</li>
+      </ol>
+      <h3>Điều khiển từ bên ngoài</h3>
+      <p>Cài <a href="https://tailscale.com/">Tailscale</a> trên cả máy luôn bật và điện thoại, rồi mở địa chỉ Tailscale của máy đó. Đừng mở cổng 8770 của router ra Internet: người lạ có thể dò mã PIN hoặc làm bạn bị chặn đăng nhập.</p>
+    </div>
   </section>
 
-  <!-- 8. FAQ & TROUBLESHOOTING -->
-  <section id="faq" class="card">
-    <h2>🛠️ 8. Xử lý lỗi nhanh &amp; Câu hỏi thường gặp</h2>
-    <details>
-      <summary>1. Quét mãi không tìm thấy TV (đặc biệt khi chạy trong container NAT)?</summary>
-      <p>Trên TV vào <em>Cài đặt → Mạng</em> xem địa chỉ IP (vd <code>192.168.2.25</code>) rồi bấm <strong>Nhập IP</strong> thay vì quét tự động. Bạn cũng có thể bấm nút <strong>🩺 Kiểm tra</strong> ở góc trên cùng để xem cổng nào đang mở và gợi ý khắc phục chi tiết.</p>
-    </details>
-    <details>
-      <summary>2. TV không mở được màn hình đỏ / KidTiVi khi server chạy trong container NAT?</summary>
-      <p>Container NAT có IP nội bộ riêng (vd <code>172.28.x.x</code>) nên TV không truy cập được IP đó. Hãy truyền cờ <code>--dia-chi http://&lt;IP-LAN-HOST&gt;:8770</code> (vd <code>--dia-chi http://192.168.2.38:8770</code>) khi khởi chạy <code>remote-tivi-hub</code>.</p>
-    </details>
-    <details>
-      <summary>3. Bố mẹ muốn xem phim / bóng đá để không bị khóa thì làm sao?</summary>
-      <p>Bấm nút <strong>👔 Bố Mẹ xem (2h)</strong> ngay ở tab <em>Điều khiển</em> — hệ thống sẽ tạm miễn mọi giới hạn và không cộng vào tổng giờ xem của con. Xem xong bấm lại nút đó để tắt chế độ Bố Mẹ.</p>
-    </details>
-    <details>
-      <summary>4. Lỡ bấm Từ chối (Deny) trên TV LG hoặc đổi IP TV thì sao?</summary>
-      <p>Nếu TV đổi IP, bấm <strong>Tìm tivi</strong> hoặc <strong>Nhập IP</strong> lại — hệ thống tự nhận đúng mã máy và giữ nguyên lịch sử/khóa. Nếu lỡ bấm Từ chối trên LG, tắt TV rút điện 10 giây rồi bật lại để TV hỏi lại bảng Chấp nhận.</p>
-    </details>
-    <details>
-      <summary>5. Dữ liệu cấu hình và lịch sử xem lưu ở đâu?</summary>
-      <p>Mọi dữ liệu nằm hoàn toàn cục bộ trên máy chủ trong thư mục dữ liệu (mặc định <code>~/.remote-tivi/</code>): <code>tivi.json</code>, <code>hub.json</code>, <code>guard.json</code>, <code>kidtv.json</code> với quyền riêng tư <code>0600</code>.</p>
-    </details>
+  <section class="part" id="hoi-dap">
+    <h2>Hỏi đáp</h2>
+    <div class="body">
+      <details><summary>Bấm Tìm tivi mà không thấy</summary><p>Kiểm tra tivi đang bật và cùng mạng với máy luôn bật (không phải Wi-Fi khách). Sau đó thử Nhập địa chỉ IP. Nếu tivi đã có trong danh sách mà không trả lời, bấm nút ống nghe ở góc trên để kiểm tra.</p></details>
+      <details><summary>Tivi LG không hỏi Cho phép</summary><p>Trong cài đặt mạng của tivi, bật LG Connect Apps nếu có. Lỡ chọn từ chối thì tắt tivi, rút điện khoảng 10 giây rồi thử lại.</p></details>
+      <details><summary>LG không hiện màn hình đỏ</summary><p>Tivi phải mở được địa chỉ của máy luôn bật. Nếu máy có nhiều mạng hoặc chạy trong container, chỉ rõ địa chỉ khi chạy: <code>remote-tivi-hub --dia-chi http://192.168.x.x:8770</code></p></details>
+      <details><summary>Không bật được tivi từ xa</summary><p>Trên LG, bật mục cho phép bật TV bằng Wi-Fi hoặc LAN. Tivi đã rút điện thì không bật từ xa được.</p></details>
+      <details><summary>Quên hoặc muốn đổi mã PIN</summary><p>Nhớ mã cũ: bấm Đổi mã PIN ở cuối tab Điều khiển. Quên mã: dừng chương trình rồi chạy <code>remote-tivi-hub --doi-pin</code> để tạo mã mới, hoặc <code>--dat-pin</code> kèm 6 đến 20 chữ số bạn chọn. Mọi điện thoại sẽ phải đăng nhập lại.</p></details>
+      <details><summary>Dữ liệu nằm ở đâu?</summary><p>Trong thư mục <code>~/.remote-tivi</code> trên máy luôn bật. Chương trình chỉ ra Internet khi lấy video YouTube và gửi tin Telegram. Thư mục này chứa mã PIN và khóa tivi, đừng chia sẻ.</p></details>
+      <details><summary>Tự dựng từ mã nguồn, gói .deb hoặc .apk</summary><p>Xem hướng dẫn trong <a href="https://github.com/OceanHpCK/kit-smarttv#readme">README trên GitHub</a>.</p></details>
+    </div>
   </section>
-
-  <footer>
-    Remote Tivi (Kit-SmartTV) · Mã nguồn mở viết bằng Rust ·
-    <a href="https://github.com/OceanHpCK/kit-smarttv" target="_blank" rel="noopener">github.com/OceanHpCK/kit-smarttv</a>
-  </footer>
 </main>
+
+<footer><p class="page">Remote Tivi v0.2.2, mã nguồn mở trên <a href="https://github.com/OceanHpCK/kit-smarttv">GitHub</a>.</p></footer>
 
 <script>
 (function () {
-  var btn = document.getElementById('themeBtn');
-  var meta = document.getElementById('metaTheme');
-  function sync() {
-    var light = document.documentElement.getAttribute('data-theme') === 'light';
-    btn.textContent = light ? '🌙 Tối' : '☀️ Sáng';
-    meta.content = light ? '#f4f7fb' : '#080d17';
+  var $ = function (id) { return document.getElementById(id); };
+  var screens = ['play', 'lock', 'quiz', 'ok', 'off'], timer = null, again = null;
+
+  function show(name, focus) {
+    clearInterval(timer); clearTimeout(again);
+    screens.forEach(function (s) { $('s-' + s).hidden = s !== name; });
+    var first = focus && $('s-' + name).querySelector('button:not([hidden])');
+    if (first) first.focus({ preventScroll: true });
   }
-  btn.onclick = function () {
-    var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('kitsmarttv_guide_theme', next); } catch (e) {}
-    sync();
-  };
-  sync();
+  function clock(s) { return 'Còn ' + ('0' + Math.floor(s / 60)).slice(-2) + ':' + ('0' + s % 60).slice(-2); }
+  function play(secs) {
+    show('play');
+    $('left').textContent = clock(secs);
+    timer = setInterval(function () {
+      secs -= 1;
+      $('left').textContent = clock(secs);
+      if (secs <= 0) locked('Hết giờ xem hôm nay rồi!', 'Đã xem 60 phút hôm nay', true);
+    }, 1000);
+  }
+  // Giống bản thật: bố mẹ khóa tay thì con không xin thêm được
+  function locked(title, sub, canAsk) {
+    show('lock');
+    $('lock-title').textContent = title; $('lock-sub').textContent = sub; $('extra').hidden = !canAsk;
+  }
+  function quiz() {
+    var a = 3 + Math.floor(Math.random() * 7), b = 2 + Math.floor(Math.random() * 7), right = a + b;
+    var options = [right, right + 1, right - 1, right + 2].sort(function () { return Math.random() - .5; });
+    $('question').textContent = a + ' + ' + b + ' = ?';
+    $('answers').textContent = '';
+    options.forEach(function (n) {
+      var button = document.createElement('button');
+      button.textContent = n;
+      button.onclick = function () {
+        if (n !== right) return locked('Chưa đúng, đáp án là ' + right, 'Bản thật khóa thêm ít phút rồi hỏi câu mới', true);
+        show('ok'); again = setTimeout(function () { play(900); }, 2200);
+      };
+      $('answers').appendChild(button);
+    });
+    show('quiz', true);
+  }
+  $('extra').onclick = quiz;
+  $('off').onclick = function () { show('off', true); };
+  $('on').onclick = function () { play(900); };
+  $('bonus').onclick = function () { play(900); };
+  document.querySelectorAll('[data-lock]').forEach(function (b) {
+    b.onclick = function () {
+      var own = b.dataset.lock.indexOf('Bố mẹ') === 0;
+      locked(own ? 'Hết giờ xem rồi, nghỉ mắt thôi!' : b.dataset.lock, 'Bố mẹ vừa khóa TV', false);
+    };
+  });
+  play(8);
+
+  var tabs = [].slice.call(document.querySelectorAll('[role=tab]'));
+  function pick(tab) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
+      $(t.getAttribute('aria-controls')).hidden = !on;
+    });
+  }
+  tabs.forEach(function (t, i) {
+    t.onclick = function () { pick(t); };
+    t.onkeydown = function (e) {
+      var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (step) { var next = tabs[(i + step + tabs.length) % tabs.length]; pick(next); next.focus(); }
+    };
+  });
+  document.querySelector('.pick').hidden = false;
+  pick(tabs[0]);
+
+  document.querySelectorAll('.cmd').forEach(function (box) {
+    if (!navigator.clipboard) return;
+    var b = document.createElement('button');
+    b.textContent = 'Sao chép lệnh';
+    b.onclick = function () {
+      navigator.clipboard.writeText(box.querySelector('code').textContent).then(function () {
+        b.textContent = 'Đã sao chép'; setTimeout(function () { b.textContent = 'Sao chép lệnh'; }, 2000);
+      });
+    };
+    box.appendChild(b);
+  });
 })();
 </script>
 </body>
