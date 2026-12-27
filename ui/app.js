@@ -33,7 +33,7 @@ async function call(command, args = {}) {
 }
 
 let tvs = [], current = store.get('tv'), appsFor = null, inputsFor = null;
-let guardView = null, guardFor = null, lastQuizKey = '', excludedDraft = [], activeTab = 'ctrl', seq = 0;
+let guardView = null, guardFor = null, lastQuizKey = '', excludedDraft = [], activeTab = 'ctrl', rulesDirty = false, seq = 0;
 const SUBJ = { math: 'Toán', vietnamese: 'Tiếng Việt', english: 'Tiếng Anh', mixed: 'Tổng hợp' };
 const fmtTime = s => {
   s = Math.max(0, Math.floor(s || 0));
@@ -56,7 +56,7 @@ function switchTab(tab) {
   activeTab = tab;
   for (const t of ['ctrl', 'rules', 'report']) $(`pane_${t}`).hidden = t !== tab;
   document.querySelectorAll('#bnav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  if (tab === 'rules' && guardView) fillRulesForm(guardView.config);
+  if (tab === 'rules' && guardView && !rulesDirty) fillRulesForm(guardView.config);
   if (tab === 'report') { loadReport(); loadKidTv(); }
 }
 document.querySelectorAll('#bnav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
@@ -95,7 +95,7 @@ function render() {
     b.textContent = x.name; b.setAttribute('aria-pressed', x.id === current);
     b.onclick = () => {
       current = x.id; store.set('tv', x.id);
-      guardFor = null; appsFor = null; inputsFor = null;
+      guardFor = null; appsFor = null; inputsFor = null; rulesDirty = false;
       const left = b.offsetLeft - (tabs.clientWidth - b.offsetWidth) / 2;
       render(); tabs.scrollLeft = left;
     };
@@ -155,7 +155,7 @@ async function loadGuard() {
     if (id === current) {
       guardView = v;
       renderGuard();
-      if (firstLoad || activeTab === 'rules') fillRulesForm(v.config);
+      if (firstLoad && !rulesDirty) fillRulesForm(v.config);
     }
   } catch {}
 }
@@ -215,18 +215,27 @@ function renderGuard() {
   }
 }
 
+function setRulesDirty(dirty) {
+  rulesDirty = dirty;
+  const btn = $('rulesform')?.querySelector('button[type=submit]');
+  if (btn) btn.textContent = dirty ? '💾 Lưu thay đổi (chưa lưu)' : '💾 Lưu toàn bộ luật giám sát';
+}
+$('rulesform').addEventListener('input', () => setRulesDirty(true));
+$('rulesform').addEventListener('change', () => setRulesDirty(true));
+
 function renderExcluded() {
   $('exlist').replaceChildren(...excludedDraft.map(app => {
     const span = document.createElement('span'); span.className = 'pill';
     span.append(document.createTextNode(app));
     const x = document.createElement('button'); x.type = 'button'; x.textContent = '×';
-    x.onclick = () => { excludedDraft = excludedDraft.filter(a => a !== app); renderExcluded(); };
+    x.onclick = () => { excludedDraft = excludedDraft.filter(a => a !== app); renderExcluded(); setRulesDirty(true); };
     span.append(x);
     return span;
   }));
 }
 
 function fillRulesForm(c) {
+  setRulesDirty(false);
   $('r_auto').checked = Boolean(c.auto_daily);
   $('r_wd').value = c.weekday_limit_mins;
   $('r_we').value = c.weekend_limit_mins;
@@ -259,13 +268,13 @@ function fillRulesForm(c) {
 
 $('exadd').onclick = () => {
   const v = $('exinput').value.trim();
-  if (v && !excludedDraft.includes(v)) { excludedDraft.push(v); renderExcluded(); }
+  if (v && !excludedDraft.includes(v)) { excludedDraft.push(v); renderExcluded(); setRulesDirty(true); }
   $('exinput').value = '';
 };
 $('exaddfg').onclick = () => {
   const fg = tv()?.foreground_app;
   if (!fg) return toast('Chưa đọc được app đang mở trên TV.');
-  if (!excludedDraft.includes(fg)) { excludedDraft.push(fg); renderExcluded(); toast(`Đã thêm ${fg} — bấm Lưu để áp dụng`); }
+  if (!excludedDraft.includes(fg)) { excludedDraft.push(fg); renderExcluded(); setRulesDirty(true); toast(`Đã thêm ${fg} — bấm Lưu để áp dụng`); }
 };
 
 $('rulesform').onsubmit = async e => {
